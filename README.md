@@ -1,18 +1,18 @@
 # Jalu Fitness
 
-The fitness app from the GTA VI phone, reimagined for your own workouts. Start a dumbbell session, take the app on a walk, or spend five minutes on a body scan. Finish the session and it goes straight into your activity log.
+The fitness app from the GTA VI phone, reimagined for your own workouts. Log a strength session, take the app on a walk, or spend five minutes on a body scan. Finish the session and it goes straight into your activity log.
 
 **[Open Jalu Fitness ↗](https://arazgray.github.io/jalu-fitness-tracker/)**
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="224" alt="Home screen with Strength, Cardio, and Focus rings and the Strength workout window">
-  <img src="docs/screenshots/strength.png" width="224" alt="Strength setup with dumbbell and bodyweight routines and a sets-per-exercise selector">
+  <img src="docs/screenshots/strength.png" width="224" alt="Strength session timer with optional exercise name and load fields for logging sets">
   <img src="docs/screenshots/activities.png" width="224" alt="Activities screen showing example sessions, all-time stats, and a share button">
 </p>
 
 ## From the workout window to your activity log
 
-On **Home**, log sets and reps for a dumbbell or bodyweight routine, time a walk, run, ride, or treadmill session, or follow a guided meditation timer. Strength has a rest timer between sets and a recovery reminder after the workout. Cardio lets you log how many minutes you spent at moderate or vigorous effort and how far you went.
+On **Home**, start the timer for any strength routine and log sets if you want. You can add your own exercise names and loads. Time a walk, run, ride, or treadmill session, or follow a guided meditation timer. Strength has a rest timer between sets and a recovery reminder after the workout. Cardio lets you log how many minutes you spent at moderate or vigorous effort and how far you went.
 
 In **Activities**, filter your history or share a single session or your all-time stats. If your browser doesn't have a share menu, you can copy or download the text. In **Account**, give the player profile your own name and photo.
 
@@ -21,6 +21,8 @@ The four levels track how often you meet your weekly targets. A missed week won'
 ## Take it offline
 
 Open the [live app](https://arazgray.github.io/jalu-fitness-tracker/) once while online and wait for **Offline ready** in the header. To add it to your home screen, use Safari's **Share → Add to Home Screen** on iPhone, or your browser's install menu on Android or desktop.
+
+To get the latest app files, pull down from the top of any screen while online, or use **Account → Check for updates**. Updates keep your training history and in-progress session.
 
 Your profile, history, and in-progress session stay in the browser. Clearing the site's data removes them; they don't sync to another device.
 

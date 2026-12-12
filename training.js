@@ -8,22 +8,6 @@
   };
 
   const plans = {
-    strength: [
-      { name: 'Dumbbell full body', subtitle: 'Dumbbells · 5 exercises', weighted: true, exercises: [
-        ['Goblet squat', 'Hold one dumbbell at your chest. Sit between your hips and drive through your feet.'],
-        ['Dumbbell floor press', 'Lie on your back. Lower until your upper arms gently touch the floor.'],
-        ['Dumbbell Romanian deadlift', 'Push your hips back with soft knees. Keep the weights close to your legs.'],
-        ['One-arm dumbbell row', 'Brace against a sturdy surface. Pull your elbow back. Repeat on each side.'],
-        ['Dumbbell curl', 'Keep your elbows close. Raise and lower the weight without swinging.'],
-      ] },
-      { name: 'Bodyweight full body', subtitle: 'No weights · 5 exercises', weighted: false, exercises: [
-        ['Chair squat', 'Tap a sturdy chair with your hips, then stand up without rocking forward.'],
-        ['Incline push-up', 'Use a stable counter or wall. Lower your chest while keeping your body straight.'],
-        ['Glute bridge', 'Press through your heels to raise your hips without arching your low back.'],
-        ['Prone W raise', 'Lie face down with elbows bent like a W. Gently lift your arms and lower slowly.'],
-        ['Bird dog', 'From hands and knees, extend the opposite arm and leg. Alternate sides; log reps per side.'],
-      ] },
-    ],
     cardio: [
       { name: 'Walking', subtitle: 'Outdoors or indoors', cue: 'Start at an easy pace. Pick it up until you can talk but not sing, then slow down to cool down.' },
       { name: 'Running', subtitle: 'Jog or alternate with walking', cue: 'Walk to warm up. If you’re new to running, alternate short easy jogs with walks instead of pushing for speed.' },
@@ -45,6 +29,16 @@
       ] },
     ],
   };
+
+  // Earlier releases stored the exercise index instead of an exercise name.
+  const legacyStrengthMoves = [
+    ['Goblet squat', 'Dumbbell floor press', 'Dumbbell Romanian deadlift', 'One-arm dumbbell row', 'Dumbbell curl'],
+    ['Chair squat', 'Incline push-up', 'Glute bridge', 'Prone W raise', 'Bird dog'],
+  ];
+
+  function strengthSetName(session, set) {
+    return set.name ?? legacyStrengthMoves[session.plan]?.[set.move] ?? '';
+  }
 
   const levelThresholds = [0, 2, 4, 8];
   const levelNames = ['Foundation', 'Building', 'Consistent', 'Established'];
@@ -128,6 +122,6 @@
 
   window.JaluTraining = {
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
-    recovery, recoveryTime, clock, longDate,
+    recovery, recoveryTime, clock, longDate, strengthSetName,
   };
 })();

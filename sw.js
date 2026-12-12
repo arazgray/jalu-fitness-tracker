@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `jalu-fitness:${self.registration.scope}:`;
-const CACHE = `${CACHE_PREFIX}v4`;
+const CACHE = `${CACHE_PREFIX}v5`;
 const scope = self.registration.scope;
 const shell = [
   './index.html', './styles.css', './training.js', './app.js', './manifest.webmanifest',
@@ -19,6 +19,10 @@ self.addEventListener('activate', event => {
       .map(name => caches.delete(name)));
     await self.clients.claim();
   })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'ACTIVATE_UPDATE') event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('fetch', event => {

@@ -3,13 +3,15 @@
 
   const {
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
-    recovery, recoveryTime, clock, longDate,
+    recovery, recoveryTime, clock, longDate, strengthSetName,
   } = window.JaluTraining;
   const $ = (selector, root = document) => root.querySelector(selector);
   const main = $('#main');
   const nav = $('#nav');
   const sheet = $('#sheet');
   const sheetInner = $('#sheet-inner');
+  const refreshIndicator = $('#refresh-indicator');
+  const refreshLabel = $('#refresh-label');
   const storageKey = `jalu.fitness.v1:${new URL('./', location.href).pathname}`;
   const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const weekDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -24,6 +26,10 @@
   let homeStamp;
   let sheetReturn = null;
   let profileAvatar = '';
+  let registrationRequest;
+  let pageController;
+  let refreshing = false;
+  let pull = null;
 
   const marks = {
     heart: '<path fill="currentColor" stroke="none" d="M12 21.1 3.5 13C-2.3 7.5 6.2 1 12 7c5.8-6 14.3.5 8.5 6L12 21.1Z"/>',
@@ -45,13 +51,15 @@
     check: '<path d="m5 12 4 4L19 6"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 3-3 6 6"/>',
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+    refresh: '<path d="M5 11a7 7 0 1 1 1 6m-1-6V5m0 6h6"/>',
   };
 
   const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${marks[name]}</svg>`;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
   const displayAvatar = avatar => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : './assets/avatar.jpg';
-  const activityPlan = session => plans[session.category][session.plan];
+  const activityPlan = session => session.category === 'strength'
+    ? { name: categories.strength.title } : plans[session.category][session.plan];
 
   function loadState() {
     try {
@@ -92,6 +100,134 @@
     clearTimeout(toastTimer);
     node.textContent = message;
     toastTimer = setTimeout(() => { node.textContent = ''; }, 3500);
+  }
+
+  function showRefresh(mode, distance = 0) {
+    if (!mode) {
+      refreshIndicator.hidden = true;
+      return;
+    }
+    const label = { pull: 'Pull to check for updates', ready: 'Release to check', checking: 'Checking for updates…' }[mode];
+    if (refreshLabel.textContent !== label) refreshLabel.textContent = label;
+    refreshIndicator.dataset.state = mode;
+    refreshIndicator.style.setProperty('--pull-travel', `${Math.min(15, distance / 6)}px`);
+    refreshIndicator.hidden = false;
+  }
+
+  function refreshBlock() {
+    if (!storageOK) return 'Updates are paused because device storage is unavailable.';
+    if (sheet.open) return 'Close the open panel before updating.';
+    const form = $('.profile-editor', main);
+    if (form && (
+      form.elements.name.value !== state.profile.name || profileAvatar !== state.profile.avatar ||
+      $('[data-action="pick-photo"]', form).disabled
+    )) return 'Save your profile changes before updating.';
+    return '';
+  }
+
+  function withUpdateTimeout(promise) {
+    let deadline;
+    const timeout = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('Update timed out')), 15000);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(deadline));
+  }
+
+  function waitForWorker(worker, states) {
+    return new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => finish(new Error('Update timed out')), 15000);
+      function finish(error) {
+        clearTimeout(deadline);
+        worker.removeEventListener('statechange', check);
+        if (error) reject(error);
+        else resolve();
+      }
+      function check() {
+        if (states.includes(worker.state)) finish();
+        else if (worker.state === 'redundant') finish(new Error('Update could not be installed'));
+      }
+      worker.addEventListener('statechange', check);
+      check();
+    });
+  }
+
+  async function refreshApp() {
+    if (refreshing) return;
+    const block = refreshBlock();
+    if (block || !navigator.onLine || !registrationRequest) {
+      showRefresh(null);
+      toast(block || (!navigator.onLine ? 'You’re offline. Your saved app still works.' : 'App updates need HTTPS or localhost.'));
+      return;
+    }
+    refreshing = true;
+    showRefresh('checking');
+    try {
+      const registration = await withUpdateTimeout(registrationRequest);
+      if (!registration) throw new Error('No app update service');
+      // A first install already fetches all assets. Later, check the worker on the network.
+      if (!registration.active && registration.installing) {
+        await waitForWorker(registration.installing, ['activated']);
+        toast('You’re up to date.');
+        return;
+      }
+      await withUpdateTimeout(registration.update());
+      const worker = registration.installing || registration.waiting;
+      if (worker) {
+        await waitForWorker(worker, ['installed', 'activating', 'activated']);
+        const blocked = refreshBlock();
+        if (blocked) { toast(`Update ready. ${blocked}`); return; }
+        if (worker.state === 'installed') worker.postMessage({ type: 'ACTIVATE_UPDATE' });
+        await waitForWorker(worker, ['activated']);
+      }
+      const changed = worker || (pageController && navigator.serviceWorker.controller !== pageController);
+      if (changed) {
+        const blocked = refreshBlock();
+        if (blocked) { toast(`Update ready. ${blocked}`); return; }
+        location.reload();
+      } else {
+        toast('You’re up to date.');
+      }
+    } catch {
+      toast('Couldn’t check for updates. Try again while online.');
+    } finally {
+      refreshing = false;
+      showRefresh(null);
+    }
+  }
+
+  function watchPullToRefresh() {
+    const threshold = 76;
+    const cancel = () => {
+      pull = null;
+      if (!refreshing) showRefresh(null);
+    };
+    document.addEventListener('touchstart', event => {
+      if (refreshing || sheet.open || scrollY > 1 || event.touches.length !== 1 ||
+        window.visualViewport?.scale > 1.01 || event.target.closest('input, select, textarea, [contenteditable], .dock')) {
+        cancel();
+        return;
+      }
+      const touch = event.touches[0];
+      pull = { x: touch.clientX, y: touch.clientY, distance: 0 };
+    }, { passive: true });
+    document.addEventListener('touchmove', event => {
+      if (!pull) return;
+      if (event.touches.length !== 1 || scrollY > 1 || sheet.open) { cancel(); return; }
+      const touch = event.touches[0];
+      const dy = touch.clientY - pull.y;
+      const dx = Math.abs(touch.clientX - pull.x);
+      if (dy < -6 || (dx > 10 && dx >= dy)) { cancel(); return; }
+      if (!pull.distance && dy < 10) return;
+      if (event.cancelable) event.preventDefault();
+      pull.distance = Math.max(1, dy);
+      showRefresh(dy >= threshold ? 'ready' : 'pull', dy);
+    }, { passive: false });
+    document.addEventListener('touchend', () => {
+      const armed = pull && pull.distance >= threshold;
+      cancel();
+      if (armed) void refreshApp();
+    }, { passive: true });
+    document.addEventListener('touchcancel', cancel, { passive: true });
   }
 
   function ring(key, amount, live = false) {
@@ -286,7 +422,10 @@
         <h2>Offline and privacy</h2>
         <p>${offlineReady ? 'Jalu is ready to open offline.' : 'After your first visit on HTTPS or localhost, Jalu can open offline.'}</p>
         <p>No account or sync server. Clearing site data removes your profile and training history. Nothing is shared unless you choose to share it.</p>
-        <button class="text-button" type="button" data-action="install">${icon('download')} Install on your device</button>
+        <div class="settings-actions">
+          <button class="text-button" type="button" data-action="install">${icon('download')} Install on your device</button>
+          <button class="text-button" type="button" data-action="refresh">${icon('refresh')} Check for updates</button>
+        </div>
       </section>
     </div>`;
   }
@@ -341,11 +480,10 @@
 
     const stat = progress(state.sessions)[key];
     const cooldown = key === 'strength' ? recovery(state.sessions) : null;
-    const preset = key === 'cardio' ? [10, 15, 20, 30][stat.level - 1]
-      : key === 'focus' ? [5, 8, 10, 15][stat.level - 1] : [1, 2, 2, 3][stat.level - 1];
-    const sizes = key === 'cardio' ? [5, 10, 15, 20, 30, 45, 60] : key === 'focus' ? [3, 5, 8, 10, 15, 20] : [1, 2, 3];
+    const preset = (key === 'cardio' ? [10, 15, 20, 30] : [5, 8, 10, 15])[stat.level - 1];
+    const sizes = key === 'cardio' ? [5, 10, 15, 20, 30, 45, 60] : [3, 5, 8, 10, 15, 20];
     const advice = {
-      strength: 'Warm up first. Aim for 8–12 controlled reps with a load you could lift a few more times. Rest until you’re ready for the next set.',
+      strength: 'Do your own routine. Start the timer, then log sets as you go if you like. Warm up first, keep your reps controlled, and rest between sets as needed.',
       cardio: 'Start and finish at an easy pace. At moderate effort you can talk but not sing; at vigorous effort you can only say a few words at a time.',
       focus: 'Find a comfortable position. Follow the prompts at your own pace, and stop if the practice feels uncomfortable.',
     };
@@ -354,16 +492,16 @@
       body: `<p class="sheet-intro">${advice[key]}</p>
         <form class="sheet-form" data-form="start" data-key="${key}">
           ${cooldown ? `<p class="callout"><strong>Recovery window · ${recoveryTime(cooldown.left)} left.</strong> Give the same muscles about 48 hours between harder sessions. This reminder doesn’t lock the workout.</p>` : ''}
-          <fieldset class="choice-set"><legend>${key === 'focus' ? 'Choose a practice' : 'Choose a workout'}</legend>
+          ${key === 'strength' ? '' : `<fieldset class="choice-set"><legend>${key === 'focus' ? 'Choose a practice' : 'Choose a workout'}</legend>
             ${plans[key].map((plan, index) => `<label class="choice">
               <input type="radio" name="plan" value="${index}" ${index === 0 ? 'checked' : ''}>
               <span><strong>${plan.name}</strong><small>${plan.subtitle}</small></span>
             </label>`).join('')}
           </fieldset>
-          <label class="field"><span>${key === 'strength' ? 'Sets per exercise' : 'Time target'}</span>
-            <select name="target">${sizes.map(n => `<option value="${n}" ${n === preset ? 'selected' : ''}>${plural(n, key === 'strength' ? 'set' : 'minute')}${n === preset ? ' · suggested' : ''}</option>`).join('')}</select>
-            <small>${key === 'strength' ? 'Log only the sets you do. You can finish at any time.' : 'You can finish before or after the target.'}</small>
-          </label>
+          <label class="field"><span>Time target</span>
+            <select name="target">${sizes.map(n => `<option value="${n}" ${n === preset ? 'selected' : ''}>${plural(n, 'minute')}${n === preset ? ' · suggested' : ''}</option>`).join('')}</select>
+            <small>You can finish before or after the target.</small>
+          </label>`}
           <button class="button primary" type="submit">${icon('play')}${cooldown ? 'Start anyway' : 'Start session'}</button>
         </form>`,
     });
@@ -375,7 +513,8 @@
     const now = Date.now();
     const active = {
       id: globalThis.crypto?.randomUUID?.() ?? `${now}-${Math.random().toString(36).slice(2)}`,
-      category: form.dataset.key, plan: Number(data.get('plan')), target: Number(data.get('target')),
+      category: form.dataset.key, plan: data.has('plan') ? Number(data.get('plan')) : null,
+      target: data.has('target') ? Number(data.get('target')) : null,
       started: now, runningSince: now, elapsed: 0, restUntil: null, finishedAt: null, sets: [],
     };
     commit({ active });
@@ -383,23 +522,27 @@
     showCurrentSession();
   }
 
-  function renderMove(active, move, index, isOpen) {
-    const plan = activityPlan(active);
-    const sets = active.sets.filter(set => set.move === index);
-    const last = sets.at(-1);
-    return `<details class="move" ${isOpen ? 'open' : ''} data-move="${index}">
-      <summary>${move[0]} <span>${sets.length}/${active.target} sets</span></summary>
-      <div class="move-body">
-        <p>${move[1]}</p>
-        <form class="set-form" data-form="set" data-move="${index}">
-          <label class="field"><span>Reps</span><input name="reps" type="number" min="1" max="100" step="1" value="${last?.reps ?? 10}" required inputmode="numeric"></label>
-          ${plan.weighted ? `<label class="field"><span>kg / dumbbell</span><input name="load" type="number" min="0" max="500" step="0.1" value="${last?.load ?? ''}" placeholder="Optional" inputmode="decimal"></label>` : ''}
-          <button type="submit" class="button">Log set</button>
-        </form>
-        ${sets.length ? `<div class="set-list">${sets.map(set => `<span class="set-chip">${set.reps} reps${set.load === null ? '' : ` · ${set.load} kg`}</span>`).join('')}
-          <button class="text-button" type="button" data-action="undo-set" data-move="${index}">Undo last</button></div>` : ''}
+  function recentSets(active) {
+    if (!active.sets.length) return '';
+    return `${active.sets.slice(-3).map((set, index, recent) => {
+      const number = active.sets.length - recent.length + index + 1;
+      return `<span class="set-chip">${esc(setDescription(active, set, number))}</span>`;
+    }).join('')}<button class="text-button" type="button" data-action="undo-set">Undo last set</button>`;
+  }
+
+  function renderStrengthLog(active) {
+    const last = active.sets.at(-1);
+    return `<form class="set-form" data-form="set">
+      <label class="field"><span>Exercise name (optional)</span>
+        <input name="exercise" maxlength="60" value="${esc(last ? strengthSetName(active, last) : '')}" placeholder="Name your exercise" autocomplete="off">
+      </label>
+      <div class="field-pair">
+        <label class="field"><span>Reps</span><input name="reps" type="number" min="1" max="1000" step="1" value="${last?.reps ?? 10}" inputmode="numeric" required></label>
+        <label class="field"><span>Load (kg, optional)</span><input name="load" type="number" min="0" max="1000" step="0.01" value="${last && typeof last.name === 'string' ? last.load ?? '' : ''}" placeholder="Optional" inputmode="decimal"></label>
       </div>
-    </details>`;
+      <button type="submit" class="button">Log set</button>
+    </form>
+    <div class="set-list" data-recent-sets aria-live="polite">${recentSets(active)}</div>`;
   }
 
   function showCurrentSession() {
@@ -408,7 +551,6 @@
     const active = state.active;
     const key = active.category;
     const plan = activityPlan(active);
-    const firstIncomplete = plan.exercises?.findIndex((_, index) => active.sets.filter(set => set.move === index).length < active.target);
     openSheet({
       key, title: plan.name, label: `${categories[key].short} session`, minimize: true,
       body: `<div class="workout-clock">
@@ -418,7 +560,7 @@
         </div>
         ${key === 'strength' ? `<div class="session-extra">
           <div class="rest-row"><span data-live-rest></span><button class="text-button" type="button" data-action="skip-rest">Clear rest</button></div>
-          ${plan.exercises.map((move, index) => renderMove(active, move, index, index === firstIncomplete)).join('')}
+          ${renderStrengthLog(active)}
         </div>` : `<p class="sheet-intro" data-live-cue>${key === 'cardio' ? plan.cue : plan.prompts[0]}</p>`}
         <div class="session-footer">
           <div class="button-row">
@@ -465,11 +607,10 @@
     node.firstElementChild.style.setProperty('--amount', `${ratio * 100}%`);
   }
 
-  function updateMove(index) {
-    const node = $(`details[data-move="${index}"]`, sheet);
+  function updateSets() {
+    const node = $('[data-recent-sets]', sheet);
     if (!node || !state.active) return;
-    node.outerHTML = renderMove(state.active, activityPlan(state.active).exercises[index], index, true);
-    $(`details[data-move="${index}"] summary`, sheet).focus({ preventScroll: true });
+    node.innerHTML = recentSets(state.active);
     tickSession();
   }
 
@@ -477,21 +618,17 @@
     const active = state.active;
     if (!active || active.category !== 'strength' || active.finishedAt) return;
     const data = new FormData(form);
-    const index = Number(form.dataset.move);
-    const set = { move: index, reps: Number(data.get('reps')), load: data.get('load') ? Number(data.get('load')) : null };
+    const set = { name: data.get('exercise').trim(), reps: Number(data.get('reps')), load: data.get('load') ? Number(data.get('load')) : null };
     commit({ active: { ...active, restUntil: Date.now() + 90000, sets: [...active.sets, set] } });
-    updateMove(index);
+    updateSets();
   }
 
-  function undoSet(index) {
+  function undoSet() {
     const active = state.active;
-    const sets = active.sets.slice();
-    const last = sets.map(set => set.move).lastIndexOf(index);
-    if (last === -1) return;
-    const newest = last === sets.length - 1;
-    sets.splice(last, 1);
-    commit({ active: { ...active, sets, restUntil: newest ? null : active.restUntil } });
-    updateMove(index);
+    if (!active?.sets.length) return;
+    commit({ active: { ...active, sets: active.sets.slice(0, -1), restUntil: null } });
+    updateSets();
+    ($('[data-action="undo-set"]', sheet) || $('.set-form button', sheet)).focus({ preventScroll: true });
   }
 
   function togglePause() {
@@ -592,8 +729,9 @@
     return facts;
   }
 
-  function setDescription(session, set) {
-    return `${activityPlan(session).exercises[set.move][0]} · ${set.reps} reps${set.load === null ? '' : ` · ${set.load} kg per dumbbell`}`;
+  function setDescription(session, set, number) {
+    const unit = set.move !== undefined && session.plan === 0 ? 'kg per dumbbell' : 'kg';
+    return `${strengthSetName(session, set) || `Set ${number}`} · ${plural(set.reps, 'rep')}${set.load == null ? '' : ` · ${set.load} ${unit}`}`;
   }
 
   function showDetails(session) {
@@ -601,7 +739,7 @@
     openSheet({
       key: session.category, label: 'Activity log', title: activityPlan(session).name,
       body: `<dl class="facts">${sessionFacts(session).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-        ${session.sets.length ? `<ul class="saved-sets">${session.sets.map(set => `<li>${esc(setDescription(session, set))}</li>`).join('')}</ul>` : ''}
+        ${session.sets.length ? `<ul class="saved-sets">${session.sets.map((set, index) => `<li>${esc(setDescription(session, set, index + 1))}</li>`).join('')}</ul>` : ''}
         <button class="button primary full" type="button" data-action="share-session" data-id="${esc(session.id)}">${icon('share')} Share session</button>`,
     });
   }
@@ -610,7 +748,7 @@
     return [
       `Jalu Fitness — ${activityPlan(session).name}`,
       ...sessionFacts(session).map(([label, value]) => `${label}: ${value}`),
-      ...session.sets.map(set => `• ${setDescription(session, set)}`),
+      ...session.sets.map((set, index) => `• ${setDescription(session, set, index + 1)}`),
     ].join('\n');
   }
 
@@ -764,7 +902,7 @@
   function click(event) {
     const target = event.target.closest('[data-action]');
     if (!target) return;
-    const { action, key, id, move } = target.dataset;
+    const { action, key, id } = target.dataset;
     switch (action) {
       case 'workout': showWorkout(key); break;
       case 'guide': showGuide(); break;
@@ -774,10 +912,10 @@
       case 'finish': finishSession(); break;
       case 'skip-rest':
         commit({ active: { ...state.active, restUntil: null } });
-        $(`details summary`, sheet)?.focus();
+        $('.set-form button', sheet)?.focus({ preventScroll: true });
         tickSession();
         break;
-      case 'undo-set': undoSet(Number(move)); break;
+      case 'undo-set': undoSet(); break;
       case 'back-session':
         commit({ active: { ...state.active, finishedAt: null } });
         refreshHome();
@@ -820,6 +958,7 @@
         $('#photo-notice').textContent = 'Default avatar selected. Save to keep it.';
         break;
       case 'install': void install(); break;
+      case 'refresh': void refreshApp(); break;
     }
   }
 
@@ -891,11 +1030,18 @@
   setInterval(tick, 500);
   route();
   renderDevice();
+  watchPullToRefresh();
 
   if (window.isSecureContext && 'serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    pageController = navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      pageController ||= navigator.serviceWorker.controller;
+    });
+    registrationRequest = navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => null);
+    registrationRequest.then(registration => registration && navigator.serviceWorker.ready).then(registration => {
+      if (!registration) return;
       offlineReady = true;
       renderDevice();
-    }).catch(() => renderDevice());
+    });
   }
 })();
