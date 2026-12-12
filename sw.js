@@ -1,9 +1,9 @@
 const CACHE_PREFIX = `jalu-fitness:${self.registration.scope}:`;
-const CACHE = `${CACHE_PREFIX}v2`;
+const CACHE = `${CACHE_PREFIX}v3`;
 const scope = self.registration.scope;
 const shell = [
   './index.html', './styles.css', './training.js', './app.js', './manifest.webmanifest',
-  './assets/logo.svg', './assets/avatar.svg', './assets/icon-192.png', './assets/icon-512.png',
+  './assets/logo.svg', './assets/avatar.jpg', './assets/icon-192.png', './assets/icon-512.png',
 ].map(path => new URL(path, scope).href);
 
 self.addEventListener('install', event => {

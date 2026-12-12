@@ -50,7 +50,7 @@
   const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${marks[name]}</svg>`;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-  const displayAvatar = avatar => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : './assets/avatar.svg';
+  const displayAvatar = avatar => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : './assets/avatar.jpg';
   const activityPlan = session => plans[session.category][session.plan];
 
   function loadState() {
