@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0e11">
+  <meta name="description" content="Track strength, cardio, and mindfulness with Jalu, a fitness log that works offline.">
+  <title>Jalu Fitness</title>
+  <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./training.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="#home" aria-label="Jalu Fitness home">
+        <img src="./assets/logo.svg" alt="" width="35" height="35">
+        <span class="wordmark">jalu<span>.</span></span>
+        <span class="brand-label">FITNESS TRACKER</span>
+      </a>
+      <span class="device-badge"><span class="status-dot"></span><span id="device-label">On-device</span></span>
+    </div>
+  </header>
+  <main class="frame main" id="main" tabindex="-1"></main>
+  <noscript><p class="frame">Enable JavaScript to use Jalu Fitness.</p></noscript>
+  <footer class="dock">
+    <nav class="frame nav" aria-label="Main navigation" id="nav"></nav>
+  </footer>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div id="sheet-inner"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,2 +1,37 @@
-# jalu-fitness-tracker
-GTA VI Inspired Fitness Tracker App
+# Jalu Fitness
+
+The fitness app from the GTA VI phone, reimagined for your own workouts. Start a dumbbell session, take the app on a walk, or spend five minutes on a body scan. Finish the session and it goes straight into your activity log.
+
+**[Open Jalu Fitness ↗](https://arazgray.github.io/jalu-fitness-tracker/)**
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="224" alt="Home screen with Strength, Cardio, and Focus rings and the Strength workout window">
+  <img src="docs/screenshots/strength.png" width="224" alt="Strength setup with dumbbell and bodyweight routines and a sets-per-exercise selector">
+  <img src="docs/screenshots/activities.png" width="224" alt="Activities screen showing example sessions, all-time stats, and a share button">
+</p>
+
+## From the workout window to your activity log
+
+On **Home**, log sets and reps for a dumbbell or bodyweight routine, time a walk, run, ride, or treadmill session, or follow a guided meditation timer. Strength has a rest timer between sets and a recovery reminder after the workout. Cardio lets you log how many minutes you spent at moderate or vigorous effort and how far you went.
+
+In **Activities**, filter your history or share a single session or your all-time stats. If your browser doesn't have a share menu, you can copy or download the text. In **Account**, give the player profile your own name and photo.
+
+The four levels track how often you meet your weekly targets. A missed week won't erase a level. **How levels work** on Home explains what counts and links to CDC, ACSM, and NIH guidance. The levels aren't fitness or health scores.
+
+## Take it offline
+
+Open the [live app](https://arazgray.github.io/jalu-fitness-tracker/) once while online and wait for **Offline ready** in the header. To add it to your home screen, use Safari's **Share → Add to Home Screen** on iPhone, or your browser's install menu on Android or desktop.
+
+Your profile, history, and in-progress session stay in the browser. Clearing the site's data removes them; they don't sync to another device.
+
+## Run it locally
+
+Jalu is plain HTML, CSS, and JavaScript. There's no Node.js, package install, or build step. Open `index.html` for a quick look, or use a static server to test the offline app:
+
+```bash
+python3 -m http.server 8000
+```
+
+Visit [http://localhost:8000/](http://localhost:8000/). The service worker needs HTTPS or localhost, so a plain HTTP link to your computer's LAN address won't enable offline mode on your phone. Bump the cache version in `sw.js` when publishing changes to the app files.
+
+Inspired by the GTA VI in-game phone and [Superset's workout guide](https://www.supersetapp.com/blog/gta-6-workout-app). Jalu is a fan project and isn't affiliated with Rockstar Games. [MIT license](LICENSE).

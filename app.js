@@ -1,0 +1,901 @@
+(() => {
+  'use strict';
+
+  const {
+    categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
+    recovery, recoveryTime, clock, longDate,
+  } = window.JaluTraining;
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const main = $('#main');
+  const nav = $('#nav');
+  const sheet = $('#sheet');
+  const sheetInner = $('#sheet-inner');
+  const storageKey = `jalu.fitness.v1:${new URL('./', location.href).pathname}`;
+  const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const weekDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const sections = { home: ['Home', 'home'], activities: ['Activities', 'activity'], account: ['Account', 'person'] };
+  const defaultProfile = { name: 'Jason', avatar: '' };
+  let storageOK = true;
+  let offlineReady = false;
+  let installPrompt = null;
+  let filter = 'all';
+  let page = '';
+  let toastTimer;
+  let homeStamp;
+  let sheetReturn = null;
+  let profileAvatar = '';
+
+  const marks = {
+    heart: '<path fill="currentColor" stroke="none" d="M12 21.1 3.5 13C-2.3 7.5 6.2 1 12 7c5.8-6 14.3.5 8.5 6L12 21.1Z"/>',
+    bolt: '<path fill="currentColor" stroke="none" d="M14.1 1.8 2.7 14.2h7.5l-.9 8L21.4 9.7h-7.9l.6-7.9Z"/>',
+    eye: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M.9 12s4-7 11.1-7 11.1 7 11.1 7-4 7-11.1 7S.9 12 .9 12Zm11.1 4.4a4.4 4.4 0 1 0 0-8.8 4.4 4.4 0 0 0 0 8.8Z"/>',
+    home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6"/>',
+    activity: '<path d="M2 12h5l3-7 4 14 3-7h5"/>',
+    person: '<circle cx="12" cy="8" r="3.4"/><path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>',
+    arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+    play: '<path fill="currentColor" stroke="none" d="M7 4.2a.7.7 0 0 1 1.05-.6l12 7.8a.7.7 0 0 1 0 1.2l-12 7.8a.7.7 0 0 1-1.05-.6Z"/>',
+    hourglass: '<path d="M6 3h12M6 21h12M7 3v3c0 3 5 6 5 6s5-3 5-6V3M7 21v-3c0-3 5-6 5-6s5 3 5 6v3"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>',
+    spark: '<path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/>',
+    share: '<path d="M12 16V3m-4 4 4-4 4 4M7 12H6a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2h-1"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    minus: '<path d="M5 12h14"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 3-3 6 6"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+  };
+
+  const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${marks[name]}</svg>`;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+  const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+  const displayAvatar = avatar => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : './assets/avatar.svg';
+  const activityPlan = session => plans[session.category][session.plan];
+
+  function loadState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      return {
+        profile: typeof saved?.profile?.name === 'string' ? saved.profile : { ...defaultProfile },
+        sessions: Array.isArray(saved?.sessions) ? saved.sessions : [],
+        active: saved?.active || null,
+      };
+    } catch {
+      storageOK = false;
+      return { profile: { ...defaultProfile }, sessions: [], active: null };
+    }
+  }
+
+  let state = loadState();
+
+  function commit(changes) {
+    state = { ...state, ...changes };
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+      storageOK = true;
+    } catch {
+      storageOK = false;
+    }
+    renderDevice();
+  }
+
+  function renderDevice() {
+    const badge = $('.device-badge');
+    badge.toggleAttribute('data-warning', !storageOK);
+    $('#device-label').textContent = !storageOK ? 'Storage unavailable'
+      : !navigator.onLine ? 'Offline' : offlineReady ? 'Offline ready' : 'On-device';
+  }
+
+  function toast(message) {
+    const node = $('#toast');
+    clearTimeout(toastTimer);
+    node.textContent = message;
+    toastTimer = setTimeout(() => { node.textContent = ''; }, 3500);
+  }
+
+  function ring(key, amount, live = false) {
+    const showTip = amount > 0 && amount < 100;
+    return `<span class="ring" aria-hidden="true">
+      <svg viewBox="0 0 72 72" fill="none" stroke-width="5.7" aria-hidden="true">
+        <g transform="rotate(-90 36 36)">
+          <circle class="track" cx="36" cy="36" r="29" pathLength="100"/>
+          <circle class="base-arc" cx="36" cy="36" r="29" pathLength="100" stroke-dasharray="${amount} 100"/>
+          <circle class="fill-arc" cx="36" cy="36" r="29" pathLength="100" stroke-dasharray="${live ? amount : amount * .66} 100" ${live ? 'data-live-ring' : ''}/>
+          ${!live && showTip ? `<circle class="tip" cx="36" cy="36" r="29" pathLength="100" stroke-dasharray="2.4 100" stroke-dashoffset="${-amount + 2.4}"/>` : ''}
+        </g>
+      </svg>${icon(categories[key].icon)}
+    </span>`;
+  }
+
+  function meter(ratio, label, data = '') {
+    return `<div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(ratio * 100)}" ${data}><span style="--amount:${ratio * 100}%"></span></div>`;
+  }
+
+  function dateRange() {
+    const monday = new Date(`${weekKey(Date.now())}T12:00:00`);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    return `${weekDate.format(monday)} – ${weekDate.format(sunday)}`;
+  }
+
+  function renderCard(key, stat, cooldown) {
+    const cat = categories[key];
+    const active = state.active?.category === key;
+    const doneToday = state.sessions.some(session => session.category === key && session.day === dayKey(Date.now()));
+    const prompt = active ? (state.active.finishedAt ? 'Ready to save' : 'Session in progress')
+      : doneToday && key !== 'strength' ? 'Session complete today' : cat.caption;
+    return `<article class="training-card ${key}">
+      <h2 class="training-heading"><button class="training-launch" type="button" data-action="workout" data-key="${key}" aria-label="${active ? 'Open session' : 'Set up'}: ${cat.title}, level ${stat.level} of 4">
+        <span class="training-copy">
+          <strong class="training-title">${cat.title}</strong>
+          <span class="training-level">Level <b>${stat.level}/4</b></span>
+          <span class="training-caption">${prompt}</span>
+        </span>
+        ${ring(key, stat.level === 4 ? 100 : stat.level * 25 + stat.fraction * 25)}
+        ${icon('chevron', 'chevron')}
+      </button></h2>
+      ${key === 'strength' ? `<div class="workout-window ${cooldown && !active ? 'is-recovering' : ''}">
+        <div>
+          <p class="window-copy">${icon(cooldown && !active ? 'clock' : 'hourglass')}
+            ${cooldown && !active ? 'Workout complete' : 'Workout window'}</p>
+          <p class="window-status" data-recovery-label>${active ? 'Your session is open' : cooldown
+            ? `Rest and recover · ${recoveryTime(cooldown.left)} left` : 'Ready to lift'}</p>
+        </div>
+        <button class="window-action" type="button" data-action="workout" data-key="strength" aria-label="${active ? 'Open strength session' : cooldown ? 'View strength options' : 'Start strength workout'}">
+          ${icon(active ? 'arrow' : cooldown ? 'chevron' : 'play')}${active ? 'Open' : cooldown ? 'Options' : 'Start'}
+        </button>
+        ${meter(active ? 1 : cooldown?.fraction ?? 1, cooldown && !active ? 'Recovery progress' : 'Workout window', cooldown && !active ? 'data-recovery-meter' : '')}
+      </div>` : ''}
+    </article>`;
+  }
+
+  function renderHome() {
+    const stats = progress(state.sessions);
+    const cooldown = recovery(state.sessions);
+    const today = dayKey(Date.now());
+    homeStamp = `${today}:${Boolean(cooldown)}`;
+    return `<section class="player" aria-label="Your profile">
+      <div>
+        <p class="eyebrow">Player profile</p>
+        <p class="player-name">${esc(state.profile.name)}</p>
+        <p class="player-status"><span class="status-dot"></span>${state.active ? 'Session in progress' : 'Ready to train'}</p>
+      </div>
+      <a href="#account" class="avatar-link" aria-label="Edit your profile">
+        <div class="avatar"><img src="${displayAvatar(state.profile.avatar)}" alt="" width="66" height="66"></div>
+      </a>
+    </section>
+    <div class="home-grid">
+      <section aria-labelledby="fitness-title">
+        <div class="section-head">
+          <h1 id="fitness-title">Fitness</h1><span class="eyebrow">Training levels</span>
+        </div>
+        <div class="training-stack">${Object.keys(categories).map(key => renderCard(key, stats[key], cooldown)).join('')}</div>
+      </section>
+      <aside class="side-stack" aria-label="Weekly progress and training notes">
+        <section class="panel weekly">
+          <div class="weekly-head">
+            <div><p class="eyebrow">This week</p><h2>Weekly targets</h2></div>${icon('calendar')}
+          </div>
+          <ul class="weekly-meters">${Object.entries(categories).map(([key, cat]) => `<li class="${key}">
+            <div class="metric-caption"><span class="metric-name">${icon(cat.icon)}${cat.short}</span>
+              <span class="metric-value">${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}</span></div>
+            ${meter(stats[key].weekRatio, `${cat.short} weekly target`)}
+          </li>`).join('')}</ul>
+          <p class="weekly-foot">${esc(dateRange())} · Cardio uses moderate-equivalent minutes.</p>
+        </section>
+        <section class="panel field-note">
+          <div class="note-icon">${icon('spark')}</div>
+          <div><span class="eyebrow">Training note</span>
+            <h2>Rest days count, too.</h2>
+            <p>Give the same muscles time to recover. An easy walk or a few quiet minutes is a good option between lifts.</p>
+            <button class="text-button" type="button" data-action="guide">How levels work ${icon('arrow')}</button>
+          </div>
+        </section>
+      </aside>
+    </div>`;
+  }
+
+  function totals() {
+    return state.sessions.reduce((sum, session) => {
+      sum.count++;
+      sum.seconds += session.seconds;
+      sum.by[session.category]++;
+      sum.cardioSeconds += (session.moderateSeconds || 0) + 2 * (session.vigorousSeconds || 0);
+      sum.sets += session.sets.length;
+      return sum;
+    }, { count: 0, seconds: 0, cardioSeconds: 0, sets: 0, by: { strength: 0, cardio: 0, focus: 0 } });
+  }
+
+  function logRows() {
+    const filtered = state.sessions.filter(session => filter === 'all' || session.category === filter);
+    if (!filtered.length) return `<div class="empty">${icon('activity')}
+      <h3>${state.sessions.length ? 'Nothing in this category yet' : 'Your log is empty'}</h3>
+      <p>${state.sessions.length ? 'Try another filter to see your activities.' : 'Finish a session and it’ll show up here.'}</p>
+      ${!state.sessions.length ? '<a class="text-button" href="#home">Go to Fitness →</a>' : ''}
+    </div>`;
+    const grouped = new Map();
+    for (const session of filtered) {
+      if (!grouped.has(session.day)) grouped.set(session.day, []);
+      grouped.get(session.day).push(session);
+    }
+    return Array.from(grouped, ([day, sessions]) => `<section class="log-day">
+      <h3 class="eyebrow">${esc(dateLabel.format(new Date(`${day}T12:00:00`)))}</h3>
+      ${sessions.map(session => {
+        const cat = categories[session.category];
+        return `<div class="log-row ${session.category}">
+          <button class="log-open" type="button" data-action="details" data-id="${esc(session.id)}">
+            <span class="log-icon">${icon(cat.icon)}</span>
+            <span><strong>${activityPlan(session).name}</strong><small>${cat.short} · ${duration(session.seconds)} · ${esc(clock.format(session.ended))}</small></span>
+          </button>
+          <button class="icon-button plain-icon" type="button" aria-label="Share ${activityPlan(session).name}" data-action="share-session" data-id="${esc(session.id)}">${icon('share')}</button>
+        </div>`;
+      }).join('')}
+    </section>`).join('');
+  }
+
+  function renderActivities() {
+    const sum = totals();
+    return `<header class="page-heading"><p class="eyebrow">Your training log</p><h1>Activities</h1>
+      <p>Review the work you’ve put in and share what you’re proud of.</p></header>
+    <div class="page-layout activity-layout">
+      <section class="panel summary-panel">
+        <div class="panel-heading"><div><h2>Total stats</h2><p>All time</p></div>
+          <button class="icon-button" type="button" aria-label="Share total stats" data-action="share-total">${icon('share')}</button>
+        </div>
+        <dl class="summary-grid">
+          <div><dt>Sessions</dt><dd>${sum.count}</dd></div>
+          <div><dt>Logged time</dt><dd>${duration(sum.seconds)}</dd></div>
+          <div><dt>Strength sets</dt><dd>${sum.sets}</dd></div>
+          <div><dt>Cardio (mod. equiv.)</dt><dd>${duration(sum.cardioSeconds)}</dd></div>
+        </dl>
+      </section>
+      <section class="panel list-panel">
+        <div class="panel-heading"><div><h2>Session history</h2><p>Newest first</p></div></div>
+        <div class="filter-bar" role="group" aria-label="Filter history">
+          ${[['all', 'All'], ...Object.entries(categories).map(([key, cat]) => [key, cat.short])].map(([key, name]) =>
+            `<button type="button" data-action="filter" data-key="${key}" aria-pressed="${key === filter}">${name}</button>`).join('')}
+        </div>
+        <div id="log-list">${logRows()}</div>
+      </section>
+    </div>`;
+  }
+
+  function renderAccount() {
+    profileAvatar = state.profile.avatar;
+    return `<header class="page-heading"><p class="eyebrow">Make it yours</p><h1>Account</h1>
+      <p>Your profile and training history live on this device.</p></header>
+    <div class="page-layout">
+      <section class="panel settings-panel">
+        <h2>Player profile</h2><p>Choose the name and photo you see on Home.</p>
+        <form class="profile-editor" data-form="profile">
+          <div class="avatar-editor">
+            <div class="avatar"><img id="profile-preview" src="${displayAvatar(profileAvatar)}" alt="Avatar preview" width="68" height="68"></div>
+            <input class="file-input" type="file" id="profile-photo" accept="image/jpeg,image/png,image/webp" tabindex="-1" aria-label="Choose an avatar image">
+            <button class="button" type="button" data-action="pick-photo">${icon('image')} Choose photo</button>
+            <button class="text-button" type="button" data-action="remove-photo" ${profileAvatar ? '' : 'hidden'}>Use default</button>
+          </div>
+          <span class="avatar-note" id="photo-notice" role="status">JPG, PNG or WebP · up to 15 MB</span>
+          <label class="field"><span>Display name</span>
+            <input name="name" value="${esc(state.profile.name)}" required maxlength="32" autocomplete="nickname" placeholder="Your name">
+          </label>
+          <div><button type="submit" class="button primary">Save profile</button></div>
+        </form>
+      </section>
+      <section class="panel settings-panel">
+        <h2>Offline and privacy</h2>
+        <p>${offlineReady ? 'Jalu is ready to open offline.' : 'After your first visit on HTTPS or localhost, Jalu can open offline.'}</p>
+        <p>No account or sync server. Clearing site data removes your profile and training history. Nothing is shared unless you choose to share it.</p>
+        <button class="text-button" type="button" data-action="install">${icon('download')} Install on your device</button>
+      </section>
+    </div>`;
+  }
+
+  function route() {
+    const hash = location.hash.slice(1);
+    const next = Object.hasOwn(sections, hash) ? hash : 'home';
+    const previous = page;
+    if (sheet.open) sheet.close();
+    page = next;
+    renderPage();
+    if (previous && previous !== next) {
+      window.scrollTo(0, 0);
+      main.focus({ preventScroll: true });
+    }
+  }
+
+  function renderPage() {
+    nav.innerHTML = Object.entries(sections).map(([key, [name, symbol]]) => `<a href="#${key}" ${page === key ? 'aria-current="page"' : ''}>${icon(symbol)}${name}</a>`).join('');
+    main.innerHTML = page === 'activities' ? renderActivities() : page === 'account' ? renderAccount() : renderHome();
+  }
+
+  function refreshHome() {
+    if (page === 'home') main.innerHTML = renderHome();
+  }
+
+  function openSheet({ title, label, key = '', body, minimize = false }) {
+    const wasOpen = sheet.open;
+    if (!wasOpen) sheetReturn = document.activeElement;
+    sheetInner.innerHTML = `<div class="sheet-content ${key}">
+      <header class="sheet-head"><div>
+        <p class="eyebrow">${key ? icon(categories[key].icon) : ''}${label}</p>
+        <h2 id="sheet-title" tabindex="-1">${title}</h2>
+      </div>
+      <button class="icon-button plain-icon" type="button" data-action="close" aria-label="${minimize ? 'Minimize session' : 'Close dialog'}">${icon(minimize ? 'minus' : 'close')}</button>
+      </header>${body}
+    </div>`;
+    if (!wasOpen) sheet.showModal();
+    sheet.scrollTop = 0;
+    $('#sheet-title').focus({ preventScroll: true });
+  }
+
+  function showWorkout(key) {
+    if (state.active) {
+      if (state.active.category === key) return showCurrentSession();
+      return openSheet({
+        title: 'One session at a time', label: categories[key].short, key,
+        body: `<p class="sheet-intro">Your ${activityPlan(state.active).name.toLowerCase()} session is still open. Finish or discard it before you start another.</p>
+          <button class="button primary full" type="button" data-action="open-active">Open current session ${icon('arrow')}</button>`,
+      });
+    }
+
+    const stat = progress(state.sessions)[key];
+    const cooldown = key === 'strength' ? recovery(state.sessions) : null;
+    const preset = key === 'cardio' ? [10, 15, 20, 30][stat.level - 1]
+      : key === 'focus' ? [5, 8, 10, 15][stat.level - 1] : [1, 2, 2, 3][stat.level - 1];
+    const sizes = key === 'cardio' ? [5, 10, 15, 20, 30, 45, 60] : key === 'focus' ? [3, 5, 8, 10, 15, 20] : [1, 2, 3];
+    const advice = {
+      strength: 'Warm up first. Aim for 8–12 controlled reps with a load you could lift a few more times. Rest until you’re ready for the next set.',
+      cardio: 'Start and finish at an easy pace. At moderate effort you can talk but not sing; at vigorous effort you can only say a few words at a time.',
+      focus: 'Find a comfortable position. Follow the prompts at your own pace, and stop if the practice feels uncomfortable.',
+    };
+    openSheet({
+      label: `Level ${stat.level}/4 · ${levelNames[stat.level - 1]}`, title: categories[key].title, key,
+      body: `<p class="sheet-intro">${advice[key]}</p>
+        <form class="sheet-form" data-form="start" data-key="${key}">
+          ${cooldown ? `<p class="callout"><strong>Recovery window · ${recoveryTime(cooldown.left)} left.</strong> Give the same muscles about 48 hours between harder sessions. This reminder doesn’t lock the workout.</p>` : ''}
+          <fieldset class="choice-set"><legend>${key === 'focus' ? 'Choose a practice' : 'Choose a workout'}</legend>
+            ${plans[key].map((plan, index) => `<label class="choice">
+              <input type="radio" name="plan" value="${index}" ${index === 0 ? 'checked' : ''}>
+              <span><strong>${plan.name}</strong><small>${plan.subtitle}</small></span>
+            </label>`).join('')}
+          </fieldset>
+          <label class="field"><span>${key === 'strength' ? 'Sets per exercise' : 'Time target'}</span>
+            <select name="target">${sizes.map(n => `<option value="${n}" ${n === preset ? 'selected' : ''}>${plural(n, key === 'strength' ? 'set' : 'minute')}${n === preset ? ' · suggested' : ''}</option>`).join('')}</select>
+            <small>${key === 'strength' ? 'Log only the sets you do. You can finish at any time.' : 'You can finish before or after the target.'}</small>
+          </label>
+          <button class="button primary" type="submit">${icon('play')}${cooldown ? 'Start anyway' : 'Start session'}</button>
+        </form>`,
+    });
+  }
+
+  function startSession(form) {
+    if (state.active) return showCurrentSession();
+    const data = new FormData(form);
+    const now = Date.now();
+    const active = {
+      id: globalThis.crypto?.randomUUID?.() ?? `${now}-${Math.random().toString(36).slice(2)}`,
+      category: form.dataset.key, plan: Number(data.get('plan')), target: Number(data.get('target')),
+      started: now, runningSince: now, elapsed: 0, restUntil: null, finishedAt: null, sets: [],
+    };
+    commit({ active });
+    refreshHome();
+    showCurrentSession();
+  }
+
+  function renderMove(active, move, index, isOpen) {
+    const plan = activityPlan(active);
+    const sets = active.sets.filter(set => set.move === index);
+    const last = sets.at(-1);
+    return `<details class="move" ${isOpen ? 'open' : ''} data-move="${index}">
+      <summary>${move[0]} <span>${sets.length}/${active.target} sets</span></summary>
+      <div class="move-body">
+        <p>${move[1]}</p>
+        <form class="set-form" data-form="set" data-move="${index}">
+          <label class="field"><span>Reps</span><input name="reps" type="number" min="1" max="100" step="1" value="${last?.reps ?? 10}" required inputmode="numeric"></label>
+          ${plan.weighted ? `<label class="field"><span>kg / dumbbell</span><input name="load" type="number" min="0" max="500" step="0.1" value="${last?.load ?? ''}" placeholder="Optional" inputmode="decimal"></label>` : ''}
+          <button type="submit" class="button">Log set</button>
+        </form>
+        ${sets.length ? `<div class="set-list">${sets.map(set => `<span class="set-chip">${set.reps} reps${set.load === null ? '' : ` · ${set.load} kg`}</span>`).join('')}
+          <button class="text-button" type="button" data-action="undo-set" data-move="${index}">Undo last</button></div>` : ''}
+      </div>
+    </details>`;
+  }
+
+  function showCurrentSession() {
+    if (!state.active) return sheet.close();
+    if (state.active.finishedAt) return showReview();
+    const active = state.active;
+    const key = active.category;
+    const plan = activityPlan(active);
+    const firstIncomplete = plan.exercises?.findIndex((_, index) => active.sets.filter(set => set.move === index).length < active.target);
+    openSheet({
+      key, title: plan.name, label: `${categories[key].short} session`, minimize: true,
+      body: `<div class="workout-clock">
+          ${key === 'focus' ? ring(key, 0, true) : ''}
+          <time data-live-time aria-label="Elapsed time"></time><p data-live-label></p>
+          ${key === 'strength' ? '' : meter(0, 'Time target progress', 'data-live-meter')}
+        </div>
+        ${key === 'strength' ? `<div class="session-extra">
+          <div class="rest-row"><span data-live-rest></span><button class="text-button" type="button" data-action="skip-rest">Clear rest</button></div>
+          ${plan.exercises.map((move, index) => renderMove(active, move, index, index === firstIncomplete)).join('')}
+        </div>` : `<p class="sheet-intro" data-live-cue>${key === 'cardio' ? plan.cue : plan.prompts[0]}</p>`}
+        <div class="session-footer">
+          <div class="button-row">
+            <button class="button" type="button" data-action="pause"></button>
+            <button class="button primary" type="button" data-action="finish">${icon('check')} Finish</button>
+          </div>
+          <button type="button" class="text-button" data-action="discard-confirm">Discard session</button>
+        </div>`,
+    });
+    tickSession();
+  }
+
+  function tickSession() {
+    const time = $('[data-live-time]', sheet);
+    const active = state.active;
+    if (!active || !sheet.open || !time) return;
+    const ms = elapsed(active);
+    const paused = active.runningSince === null;
+    const setText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
+    setText(time, timer(ms));
+    setText($('[data-action="pause"]', sheet), paused ? 'Resume' : 'Pause');
+    if (active.category === 'strength') {
+      const left = Math.max(0, (active.restUntil || 0) - Date.now());
+      setText($('[data-live-rest]', sheet), left ? `Rest timer · ${timer(left + 999)}` : 'Log a set to start 90 sec of rest');
+      $('[data-action="skip-rest"]', sheet).hidden = left === 0;
+      setText($('[data-live-label]', sheet), `${plural(active.sets.length, 'set')} logged${paused ? ' · paused' : ''}`);
+    } else {
+      const reached = ms >= active.target * 60000;
+      const ratio = Math.min(1, ms / (active.target * 60000));
+      setText($('[data-live-label]', sheet), `${reached ? `${active.target} min target reached` : `${active.target} min target`}${paused ? ' · paused' : ''}`);
+      updateMeter($('[data-live-meter]', sheet), ratio);
+      const orb = $('[data-live-ring]', sheet);
+      if (orb) {
+        orb.setAttribute('stroke-dasharray', `${ratio * 100} 100`);
+        const prompts = activityPlan(active).prompts;
+        setText($('[data-live-cue]', sheet), prompts[Math.floor(ms / 30000) % prompts.length]);
+      }
+    }
+  }
+
+  function updateMeter(node, ratio) {
+    if (!node) return;
+    node.setAttribute('aria-valuenow', Math.round(ratio * 100));
+    node.firstElementChild.style.setProperty('--amount', `${ratio * 100}%`);
+  }
+
+  function updateMove(index) {
+    const node = $(`details[data-move="${index}"]`, sheet);
+    if (!node || !state.active) return;
+    node.outerHTML = renderMove(state.active, activityPlan(state.active).exercises[index], index, true);
+    $(`details[data-move="${index}"] summary`, sheet).focus({ preventScroll: true });
+    tickSession();
+  }
+
+  function logSet(form) {
+    const active = state.active;
+    if (!active || active.category !== 'strength' || active.finishedAt) return;
+    const data = new FormData(form);
+    const index = Number(form.dataset.move);
+    const set = { move: index, reps: Number(data.get('reps')), load: data.get('load') ? Number(data.get('load')) : null };
+    commit({ active: { ...active, restUntil: Date.now() + 90000, sets: [...active.sets, set] } });
+    updateMove(index);
+  }
+
+  function undoSet(index) {
+    const active = state.active;
+    const sets = active.sets.slice();
+    const last = sets.map(set => set.move).lastIndexOf(index);
+    if (last === -1) return;
+    const newest = last === sets.length - 1;
+    sets.splice(last, 1);
+    commit({ active: { ...active, sets, restUntil: newest ? null : active.restUntil } });
+    updateMove(index);
+  }
+
+  function togglePause() {
+    const active = state.active;
+    if (!active || active.finishedAt) return;
+    const now = Date.now();
+    const running = active.runningSince !== null;
+    commit({ active: { ...active, elapsed: elapsed(active, now), runningSince: running ? null : now } });
+    tickSession();
+  }
+
+  function finishSession() {
+    const active = state.active;
+    if (!active || active.finishedAt) return;
+    const now = Date.now();
+    commit({ active: { ...active, finishedAt: now, runningSince: null, elapsed: elapsed(active, now) } });
+    refreshHome();
+    showReview();
+  }
+
+  function showReview() {
+    const active = state.active;
+    const key = active.category;
+    const seconds = Math.floor(elapsed(active) / 1000);
+    openSheet({
+      key, title: 'Review session', label: categories[key].short, minimize: true,
+      body: `<dl class="facts"><div><dt>Activity</dt><dd>${activityPlan(active).name}</dd></div>
+        <div><dt>Logged time</dt><dd>${duration(seconds)}</dd></div>
+        ${key === 'strength' ? `<div><dt>Sets</dt><dd>${active.sets.length}</dd></div>` : ''}</dl>
+        <form class="sheet-form" data-form="save-session">
+          ${key === 'cardio' ? `<p class="callout">Enter only the minutes you actually spent at each effort. Easy movement still counts in your logged time.</p>
+            <div class="field-pair">
+              <label class="field"><span>Moderate minutes</span><input type="number" name="moderate" min="0" max="${Math.floor(seconds / 60)}" step="1" value="0" inputmode="numeric"><small>Talk, but not sing</small></label>
+              <label class="field"><span>Vigorous minutes</span><input type="number" name="vigorous" min="0" max="${Math.floor(seconds / 60)}" step="1" value="0" inputmode="numeric"><small>Only a few words at a time</small></label>
+            </div>
+            <label class="field"><span>Distance (km)</span><input type="number" name="distance" min="0" max="1000" step="0.01" placeholder="Optional" inputmode="decimal"></label>
+            <p class="form-error" role="alert" hidden></p>` : ''}
+          ${key === 'strength' && !active.sets.length ? '<p class="callout">This will save your time, but you need at least one logged set for it to count toward your weekly target.</p>' : ''}
+          ${key === 'focus' && seconds < 300 ? '<p class="callout">Short practices still go in the log. A practice of at least five minutes counts toward the weekly app goal.</p>' : ''}
+          <div class="button-row"><button type="button" class="button" data-action="back-session">Back to session</button>
+            <button type="submit" class="button primary">${icon('check')} Save activity</button></div>
+          <div><button type="button" class="text-button" data-action="discard-confirm">Discard session</button></div>
+        </form>`,
+    });
+  }
+
+  function saveSession(form) {
+    const active = state.active;
+    if (!active?.finishedAt) return;
+    const data = new FormData(form);
+    const key = active.category;
+    const seconds = Math.floor(elapsed(active) / 1000);
+    const moderateSeconds = Number(data.get('moderate') || 0) * 60;
+    const vigorousSeconds = Number(data.get('vigorous') || 0) * 60;
+    if (moderateSeconds + vigorousSeconds > seconds) {
+      const error = $('.form-error', form);
+      error.hidden = false;
+      error.textContent = 'The combined effort minutes can’t exceed your logged time.';
+      return;
+    }
+    const ended = active.finishedAt;
+    const session = {
+      id: active.id, category: key, plan: active.plan, started: active.started, ended,
+      day: dayKey(ended), week: weekKey(ended), seconds, sets: active.sets, moderateSeconds, vigorousSeconds,
+      distance: data.get('distance') ? Number(data.get('distance')) : null,
+    };
+    const previousLevel = progress(state.sessions)[key].level;
+    commit({ active: null, sessions: [session, ...state.sessions] });
+    const stat = progress(state.sessions)[key];
+    refreshHome();
+    if (page === 'activities') main.innerHTML = renderActivities();
+    openSheet({
+      key, label: storageOK ? 'Saved to activities' : 'Added for this visit only', title: key === 'focus' ? 'Practice complete' : 'Workout complete',
+      body: `<p class="sheet-intro">${activityPlan(session).name} · ${duration(seconds)}${key === 'strength' && session.sets.length ? ' · Rest and recover.' : ''}</p>
+        ${!storageOK ? '<p class="sheet-intro">Device storage is unavailable. This activity may be lost when you leave the page.</p>' : ''}
+        ${stat.level > previousLevel ? `<p class="sheet-intro callout"><strong>Level ${stat.level}/4 unlocked.</strong> ${levelNames[stat.level - 1]}</p>` : ''}
+        <a class="button primary full" href="#activities" data-action="view-log">View activities ${icon('arrow')}</a>`,
+    });
+  }
+
+  function discardConfirm() {
+    openSheet({
+      title: 'Discard this session?', label: 'Not saved', key: state.active.category,
+      body: `<p class="sheet-intro">Your time and any sets logged in this session will be lost. Nothing will be added to Activities.</p>
+        <div class="button-row"><button type="button" class="button primary" data-action="open-active">Keep session</button>
+        <button type="button" class="button danger" data-action="discard">Discard session</button></div>`,
+    });
+  }
+
+  function sessionFacts(session) {
+    const facts = [['Type', categories[session.category].short], ['Date', `${longDate.format(session.ended)} · ${clock.format(session.ended)}`],
+      ['Logged time', duration(session.seconds)]];
+    if (session.category === 'strength') facts.push(['Sets', session.sets.length]);
+    if (session.category === 'cardio') {
+      facts.push(['Moderate', duration(session.moderateSeconds)], ['Vigorous', duration(session.vigorousSeconds)]);
+      if (session.distance !== null) facts.push(['Distance', `${session.distance} km`]);
+    }
+    return facts;
+  }
+
+  function setDescription(session, set) {
+    return `${activityPlan(session).exercises[set.move][0]} · ${set.reps} reps${set.load === null ? '' : ` · ${set.load} kg per dumbbell`}`;
+  }
+
+  function showDetails(session) {
+    if (!session) return;
+    openSheet({
+      key: session.category, label: 'Activity log', title: activityPlan(session).name,
+      body: `<dl class="facts">${sessionFacts(session).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+        ${session.sets.length ? `<ul class="saved-sets">${session.sets.map(set => `<li>${esc(setDescription(session, set))}</li>`).join('')}</ul>` : ''}
+        <button class="button primary full" type="button" data-action="share-session" data-id="${esc(session.id)}">${icon('share')} Share session</button>`,
+    });
+  }
+
+  function sessionShare(session) {
+    return [
+      `Jalu Fitness — ${activityPlan(session).name}`,
+      ...sessionFacts(session).map(([label, value]) => `${label}: ${value}`),
+      ...session.sets.map(set => `• ${setDescription(session, set)}`),
+    ].join('\n');
+  }
+
+  function totalShare() {
+    const sum = totals();
+    const stats = progress(state.sessions);
+    return [
+      'Jalu Fitness — All-time stats', `${plural(sum.count, 'session')} · ${duration(sum.seconds)} logged`,
+      `Strength: ${plural(sum.by.strength, 'session')}, ${plural(sum.sets, 'set')} · Level ${stats.strength.level}/4`,
+      `Cardio: ${plural(sum.by.cardio, 'session')}, ${duration(sum.cardioSeconds)} moderate-equivalent · Level ${stats.cardio.level}/4`,
+      `Focus: ${plural(sum.by.focus, 'session')} · Level ${stats.focus.level}/4`,
+    ].join('\n');
+  }
+
+  async function share(title, text) {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    openSheet({
+      label: 'Share', title,
+      body: `<div class="sheet-form">
+        <label class="field"><span>Share text</span><textarea class="share-text" readonly>${esc(text)}</textarea></label>
+        <div class="button-row">
+          <button class="button primary" type="button" data-action="copy">Copy text</button>
+          <button class="button" type="button" data-action="download">${icon('download')} Download text</button>
+        </div>
+        <p class="avatar-note" id="share-status" role="status"></p>
+      </div>`,
+    });
+  }
+
+  async function copyShare() {
+    const field = $('.share-text', sheet);
+    const status = $('#share-status', sheet);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'Copied to clipboard.';
+    } catch {
+      field.select();
+      field.setSelectionRange(0, field.value.length);
+      status.textContent = 'Text selected. Copy it from your browser’s menu.';
+    }
+  }
+
+  function downloadShare() {
+    const url = URL.createObjectURL(new Blob([$('.share-text', sheet).value], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'jalu-fitness.txt';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function showGuide() {
+    openSheet({
+      title: 'How levels work', label: 'Training guide',
+      body: `<p class="sheet-intro">Levels track consistency, not fitness or health. Each category starts at Level 1. A week runs Monday through Sunday, and weeks don’t have to be consecutive.</p>
+        <ul class="level-list">
+          <li><strong>Strength:</strong> Log at least one set on two different days. That’s the app’s tracking rule; for the full benefit, work all major muscle groups across at least two days.</li>
+          <li><strong>Cardio:</strong> Log 150 moderate-equivalent minutes. One vigorous minute counts as two moderate minutes. Easy time stays in the log but doesn’t count toward this target.</li>
+          <li><strong>Focus:</strong> Practice for five minutes or more on three different days. This is a habit-building target, not a clinical recommendation.</li>
+        </ul>
+        <p class="sheet-intro">Reach the target in <strong>2, 4, or 8 weeks</strong> to earn Level 2, 3, or 4. Missed weeks don’t undo progress. Suggested sessions get longer as you log more, but you choose what you’re ready for.</p>
+        <p class="eyebrow" style="margin-bottom:8px">Training references</p>
+        <ul class="reference-list">
+          <li><a href="https://www.cdc.gov/physical-activity-basics/guidelines/adults.html" target="_blank" rel="noopener noreferrer">CDC · Adult activity guidelines</a></li>
+          <li><a href="https://www.cdc.gov/physical-activity-basics/measuring/index.html" target="_blank" rel="noopener noreferrer">CDC · Measuring activity intensity</a></li>
+          <li><a href="https://acsm.org/resistance-training-guidelines-update-2026/" target="_blank" rel="noopener noreferrer">ACSM · Resistance training recommendations</a></li>
+          <li><a href="https://www.nccih.nih.gov/health/meditation-and-mindfulness-what-you-need-to-know" target="_blank" rel="noopener noreferrer">NIH NCCIH · Meditation and mindfulness</a></li>
+        </ul>`,
+    });
+  }
+
+  function loadPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 256;
+          const g = canvas.getContext('2d');
+          const crop = Math.min(img.naturalWidth, img.naturalHeight);
+          g.fillStyle = '#20212a';
+          g.fillRect(0, 0, 256, 256);
+          g.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2, crop, crop, 0, 0, 256, 256);
+          resolve(canvas.toDataURL('image/jpeg', .84));
+        } catch (error) {
+          reject(error);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Unable to open photo')); };
+      img.src = url;
+    });
+  }
+
+  async function pickPhoto(input) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    const notice = $('#photo-notice');
+    const submit = $('.profile-editor [type="submit"]');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024) {
+      notice.textContent = 'Choose a JPG, PNG, or WebP image under 15 MB.';
+      return;
+    }
+    notice.textContent = 'Preparing photo…';
+    submit.disabled = true;
+    $('[data-action="pick-photo"]').disabled = true;
+    $('[data-action="remove-photo"]').disabled = true;
+    try {
+      const avatar = await loadPhoto(file);
+      if (!input.isConnected) return;
+      profileAvatar = avatar;
+      $('#profile-preview').src = displayAvatar(avatar);
+      $('[data-action="remove-photo"]').hidden = false;
+      notice.textContent = 'Photo ready. Save your profile to keep it.';
+    } catch {
+      notice.textContent = 'Couldn’t open this photo. Try a different image.';
+    } finally {
+      if (input.isConnected) {
+        submit.disabled = false;
+        $('[data-action="pick-photo"]').disabled = false;
+        $('[data-action="remove-photo"]').disabled = false;
+      }
+    }
+  }
+
+  async function install() {
+    if (installPrompt) {
+      const prompt = installPrompt;
+      installPrompt = null;
+      try { await prompt.prompt(); return; } catch { /* Show instructions instead. */ }
+    }
+    openSheet({
+      title: 'Install Jalu Fitness', label: 'Home screen',
+      body: `<p class="sheet-intro">${window.matchMedia('(display-mode: standalone)').matches || navigator.standalone
+        ? 'Jalu is already open as a standalone app.'
+        : 'On iPhone, open Jalu in Safari and choose <strong>Share → Add to Home Screen</strong>. On Android or desktop, look for <strong>Install app</strong> or <strong>Add to Home screen</strong> in your browser’s menu.'}</p>
+        <p class="callout">${offlineReady ? 'Offline files are cached on this device.' : 'Open Jalu over HTTPS or localhost and let it load once before going offline.'}</p>`,
+    });
+  }
+
+  function click(event) {
+    const target = event.target.closest('[data-action]');
+    if (!target) return;
+    const { action, key, id, move } = target.dataset;
+    switch (action) {
+      case 'workout': showWorkout(key); break;
+      case 'guide': showGuide(); break;
+      case 'close': sheet.close(); break;
+      case 'open-active': showCurrentSession(); break;
+      case 'pause': togglePause(); break;
+      case 'finish': finishSession(); break;
+      case 'skip-rest':
+        commit({ active: { ...state.active, restUntil: null } });
+        $(`details summary`, sheet)?.focus();
+        tickSession();
+        break;
+      case 'undo-set': undoSet(Number(move)); break;
+      case 'back-session':
+        commit({ active: { ...state.active, finishedAt: null } });
+        refreshHome();
+        showCurrentSession();
+        break;
+      case 'discard-confirm': discardConfirm(); break;
+      case 'discard':
+        commit({ active: null });
+        sheet.close();
+        refreshHome();
+        toast('Session discarded.');
+        break;
+      case 'view-log':
+        filter = 'all';
+        if (page === 'activities') main.innerHTML = renderActivities();
+        sheet.close();
+        break;
+      case 'filter':
+        filter = key;
+        for (const button of main.querySelectorAll('[data-action="filter"]')) {
+          button.setAttribute('aria-pressed', button.dataset.key === key);
+        }
+        $('#log-list').innerHTML = logRows();
+        break;
+      case 'details': showDetails(state.sessions.find(session => session.id === id)); break;
+      case 'share-session': {
+        const session = state.sessions.find(item => item.id === id);
+        if (session) void share('Share session', sessionShare(session));
+        break;
+      }
+      case 'share-total': void share('Share total stats', totalShare()); break;
+      case 'copy': void copyShare(); break;
+      case 'download': downloadShare(); break;
+      case 'pick-photo': $('#profile-photo').click(); break;
+      case 'remove-photo':
+        profileAvatar = '';
+        $('#profile-preview').src = displayAvatar('');
+        $('[data-action="pick-photo"]').focus();
+        target.hidden = true;
+        $('#photo-notice').textContent = 'Default avatar selected. Save to keep it.';
+        break;
+      case 'install': void install(); break;
+    }
+  }
+
+  document.addEventListener('click', click);
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form.dataset.form) return;
+    event.preventDefault();
+    switch (form.dataset.form) {
+      case 'start': startSession(form); break;
+      case 'set': logSet(form); break;
+      case 'save-session': saveSession(form); break;
+      case 'profile': {
+        const name = form.elements.name.value.trim();
+        if (!name) {
+          form.elements.name.setCustomValidity('Enter a display name.');
+          form.elements.name.reportValidity();
+          return;
+        }
+        commit({ profile: { name, avatar: profileAvatar } });
+        form.elements.name.value = name;
+        $('#photo-notice').textContent = 'JPG, PNG or WebP · up to 15 MB';
+        toast(storageOK ? 'Profile saved.' : 'Profile updated for this visit only.');
+        break;
+      }
+    }
+  });
+  document.addEventListener('change', event => {
+    if (event.target.id === 'profile-photo') void pickPhoto(event.target);
+  });
+  document.addEventListener('input', event => {
+    if (event.target.name === 'name') event.target.setCustomValidity('');
+    if (event.target.form?.dataset.form === 'save-session') {
+      const error = $('.form-error', event.target.form);
+      if (error) error.hidden = true;
+    }
+  });
+  $('.skip').addEventListener('click', event => {
+    event.preventDefault();
+    main.focus();
+  });
+  sheet.addEventListener('close', () => {
+    if (sheetReturn?.isConnected && sheetReturn !== document.body) sheetReturn.focus({ preventScroll: true });
+    else if (document.activeElement === document.body) main.focus({ preventScroll: true });
+    sheetReturn = null;
+  });
+
+  function tick() {
+    tickSession();
+    if (page !== 'home') return;
+    const cooldown = recovery(state.sessions);
+    const stamp = `${dayKey(Date.now())}:${Boolean(cooldown)}`;
+    if (!sheet.open && stamp !== homeStamp) refreshHome();
+    const meterNode = $('[data-recovery-meter]');
+    if (cooldown && meterNode) {
+      $('[data-recovery-label]').textContent = `Rest and recover · ${recoveryTime(cooldown.left)} left`;
+      updateMeter(meterNode, cooldown.fraction);
+    }
+  }
+
+  window.addEventListener('hashchange', route);
+  window.addEventListener('online', renderDevice);
+  window.addEventListener('offline', renderDevice);
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    installPrompt = event;
+  });
+  document.addEventListener('visibilitychange', tick);
+  setInterval(tick, 500);
+  route();
+  renderDevice();
+
+  if (window.isSecureContext && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+      offlineReady = true;
+      renderDevice();
+    }).catch(() => renderDevice());
+  }
+})();
