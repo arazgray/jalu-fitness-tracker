@@ -14,7 +14,11 @@ The fitness app from the GTA VI phone, reimagined for your own workouts. Log a s
 
 On **Home**, start the timer for any strength routine and log sets if you want. You can add your own exercise names and loads. Time a walk, run, ride, or treadmill session, or follow a guided meditation timer. Strength has a rest timer between sets and a recovery reminder after the workout. Cardio lets you log how many minutes you spent at moderate or vigorous effort and how far you went.
 
-In **Activities**, filter your history or share a single session or your all-time stats. If your browser doesn't have a share menu, you can copy or download the text. In **Account**, give the player profile your own name and photo.
+In **Activities**, tap **Add workout** to log something you already did. Choose Strength, Stamina, or Focus, then set the date and duration. Past workouts count toward the week you did them, even if you didn't start a timer. You can also filter your history or share a session or your all-time stats.
+
+To move your log from desktop to phone, use **Activities → Export**, transfer the JSON file, then open **Activities → Import** on your phone. Importing keeps the workouts already on your phone and skips duplicates. The file includes finished activities only; your profile and any running timer stay on their original device.
+
+In **Account**, give the player profile your own name and photo.
 
 The four levels track how often you meet your weekly targets. A missed week won't erase a level. **How levels work** on Home explains what counts and links to CDC, ACSM, and NIH guidance. The levels aren't fitness or health scores.
 

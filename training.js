@@ -58,8 +58,12 @@
     return dayKey(date);
   }
 
+  function isStrengthDay(session) {
+    return session.category === 'strength' && (session.manual === true || session.sets.length > 0);
+  }
+
   function tally(week, session) {
-    if (session.category === 'strength' && session.sets.length) week.strength.add(session.day);
+    if (isStrengthDay(session)) week.strength.add(session.day);
     if (session.category === 'cardio') week.cardio += session.moderateSeconds + 2 * session.vigorousSeconds;
     if (session.category === 'focus' && session.seconds >= 300) week.focus.add(session.day);
   }
@@ -109,7 +113,7 @@
   }
 
   function recovery(sessions, now = Date.now()) {
-    const last = sessions.find(session => session.category === 'strength' && session.sets.length);
+    const last = sessions.find(isStrengthDay);
     if (!last) return null;
     const left = last.ended + recoveryMs - now;
     return left > 0 ? { left, fraction: Math.max(0, Math.min(1, 1 - left / recoveryMs)) } : null;

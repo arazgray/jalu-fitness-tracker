@@ -1,8 +1,8 @@
 const CACHE_PREFIX = `jalu-fitness:${self.registration.scope}:`;
-const CACHE = `${CACHE_PREFIX}v5`;
+const CACHE = `${CACHE_PREFIX}v6`;
 const scope = self.registration.scope;
 const shell = [
-  './index.html', './styles.css', './training.js', './app.js', './manifest.webmanifest',
+  './index.html', './styles.css', './training.js', './history.js', './app.js', './manifest.webmanifest',
   './assets/logo.svg', './assets/avatar.jpg', './assets/icon-192.png', './assets/icon-512.png',
 ].map(path => new URL(path, scope).href);
 
