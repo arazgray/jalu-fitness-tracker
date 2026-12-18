@@ -3,8 +3,9 @@
 
   const { categories, plans } = window.JaluTraining;
   const format = 'jalu-fitness.activities';
-  const version = 1;
+  const version = 2;
   const maxBackupBytes = 8 * 1024 * 1024;
+  const maxNoteLength = 1500;
   const validDate = (time) => Number.isSafeInteger(time) && Number.isFinite(new Date(time).getTime());
   const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
   const integerInRange = (value, min, max) => Number.isInteger(value) && inRange(value, min, max);
@@ -31,13 +32,15 @@
 
   function validateSession(session) {
     if (!session || typeof session !== 'object') throw new Error('Invalid session');
-    const { id, category, plan, started, ended, day, week, seconds, sets, moderateSeconds, vigorousSeconds, distance, manual } = session;
+    const { id, category, plan, started, ended, day, week, seconds, sets, moderateSeconds, vigorousSeconds, distance, manual, notes, updatedAt } = session;
     const monday = mondayOfDay(day);
     if (typeof id !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(id) ||
       typeof category !== 'string' || !Object.hasOwn(categories, category) ||
       !validDate(started) || !validDate(ended) || started > ended || !monday || week !== monday ||
       !integerInRange(seconds, 0, Number.MAX_SAFE_INTEGER) || !Array.isArray(sets) ||
-      (manual !== undefined && manual !== true && manual !== false)) throw new Error('Invalid session');
+      (manual !== undefined && manual !== true && manual !== false) ||
+      (notes !== undefined && (typeof notes !== 'string' || notes.length > maxNoteLength)) ||
+      (updatedAt !== undefined && (!Number.isSafeInteger(updatedAt) || updatedAt < 0))) throw new Error('Invalid session');
 
     const strength = category === 'strength';
     const cardio = category === 'cardio';
@@ -52,6 +55,8 @@
       id, category, plan, started, ended, day, week, seconds,
       sets: sets.map(set => validateSet(set, plan)), moderateSeconds, vigorousSeconds, distance,
       ...(manual ? { manual: true } : {}),
+      ...(notes ? { notes } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
     };
   }
 
@@ -61,26 +66,33 @@
 
   function decodeHistory(text) {
     const result = JSON.parse(text);
-    if (result?.format !== format || result.version !== version || !Array.isArray(result.sessions)) {
+    if (result?.format !== format || ![1, version].includes(result.version) || !Array.isArray(result.sessions)) {
       throw new Error('Not a supported Jalu activity backup');
     }
     return result.sessions.map(validateSession);
   }
 
   function mergeHistory(existing, incoming) {
-    const ids = new Set(existing.map(session => session.id));
-    const additions = [];
+    const unique = new Map();
     for (const session of incoming) {
-      if (ids.has(session.id)) continue;
-      ids.add(session.id);
-      additions.push(session);
+      const saved = unique.get(session.id);
+      if (!saved || (session.updatedAt || 0) > (saved.updatedAt || 0)) unique.set(session.id, session);
+    }
+    const merged = new Map(existing.map(session => [session.id, session]));
+    let added = 0;
+    let updated = 0;
+    for (const [id, session] of unique) {
+      const saved = merged.get(id);
+      if (!saved) added++;
+      else if ((session.updatedAt || 0) > (saved.updatedAt || 0)) updated++;
+      else continue;
+      merged.set(id, session);
     }
     return {
-      sessions: orderedSessions([...existing, ...additions]),
-      added: additions.length,
-      skipped: incoming.length - additions.length,
+      sessions: orderedSessions(merged.values()),
+      added, updated, skipped: incoming.length - added - updated,
     };
   }
 
-  window.JaluHistory = { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, orderedSessions };
+  window.JaluHistory = { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions };
 })();

@@ -5,7 +5,7 @@
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
     recovery, recoveryTime, clock, longDate, strengthSetName,
   } = window.JaluTraining;
-  const { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, orderedSessions } = window.JaluHistory;
+  const { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions } = window.JaluHistory;
   const $ = (selector, root = document) => root.querySelector(selector);
   const main = $('#main');
   const nav = $('#nav');
@@ -60,6 +60,7 @@
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
     upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    edit: '<path d="m13.5 6.5 4 4M4 20l1-5 11-11a2.8 2.8 0 0 1 4 4L9 19z"/>',
     refresh: '<path d="M5 11a7 7 0 1 1 1 6m-1-6V5m0 6h6"/>',
   };
 
@@ -412,7 +413,7 @@
           <div><dt>Cardio (mod. equiv.)</dt><dd>${duration(sum.cardioSeconds)}</dd></div>
         </dl>
         <div class="history-transfer">
-          <p>Move your activity history between devices with a JSON file.</p>
+          <p>Move your activities and notes between devices with a JSON file.</p>
           <div class="button-row">
             <button class="button" type="button" data-action="export-history">${icon('download')} Export</button>
             <button class="button" type="button" data-action="import-history" ${importing ? 'disabled' : ''}>${icon('upload')} Import</button>
@@ -470,25 +471,67 @@
     return `${dayKey(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }
 
+  function activityDateField(ended = Date.now()) {
+    const limit = dateTimeLocal(Math.max(ended, Date.now()));
+    return `<label class="field"><span>Date and time</span>
+      <input name="ended" type="datetime-local" value="${dateTimeLocal(ended)}" min="1900-01-01T00:00" max="${limit}" required>
+      <small>When the workout ended, in your local time.</small>
+    </label>`;
+  }
+
+  function readActivityEnd(field, now, original) {
+    const value = field.value;
+    // A note-only edit shouldn't round the original timestamp or change its training day.
+    if (original !== undefined && value === dateTimeLocal(original)) return original;
+    const ended = new Date(value).getTime();
+    return Number.isFinite(ended) && ended <= now && value >= field.min && dateTimeLocal(ended) === value ? ended : NaN;
+  }
+
+  function activityNotesField(notes = '') {
+    return `<label class="field"><span>Workout notes (optional)</span>
+      <textarea class="workout-notes-input" name="notes" maxlength="${maxNoteLength}" rows="3" placeholder="How did it go?">${esc(notes)}</textarea>
+      <small>Included in history exports, but not in shared session summaries.</small>
+    </label>`;
+  }
+
+  const readNotes = form => form.elements.notes.value.trim().slice(0, maxNoteLength);
+
+  function pastTypeField(category) {
+    return `<label class="field"><span>Type</span>
+      <select name="category">${Object.entries(pastWorkoutTypes).map(([key, label]) =>
+        `<option value="${key}" ${key === category ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    </label>`;
+  }
+
+  function pastEffortField(category, effort = 'moderate') {
+    const hidden = category !== 'cardio';
+    return `<label class="field" data-past-effort ${hidden ? 'hidden' : ''}><span>Stamina effort</span>
+      <select name="effort" ${hidden ? 'disabled' : ''}>${[['easy', 'Easy'], ['moderate', 'Moderate'], ['vigorous', 'Vigorous']].map(([key, label]) =>
+        `<option value="${key}" ${key === effort ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <small>Vigorous minutes count double toward the weekly target; easy minutes go in the log only.</small>
+    </label>`;
+  }
+
+  const recordedEffort = session => session.category !== 'cardio' ? 'moderate'
+    : session.vigorousSeconds ? 'vigorous' : session.moderateSeconds ? 'moderate' : 'easy';
+
+  function formError(form, message) {
+    const error = $('.form-error', form);
+    error.hidden = false;
+    error.textContent = message;
+  }
+
   function showPastWorkout() {
-    const now = dateTimeLocal(Date.now());
     openSheet({
       key: 'strength', label: 'Activity log', title: 'Add past workout',
       body: `<form class="sheet-form" data-form="past-workout">
-        <label class="field"><span>Type</span>
-          <select name="category">${Object.entries(pastWorkoutTypes).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select>
-        </label>
-        <label class="field"><span>Date and time</span>
-          <input name="ended" type="datetime-local" value="${now}" min="1900-01-01T00:00" max="${now}" required>
-          <small>When the workout ended, in your local time.</small>
-        </label>
+        ${pastTypeField('strength')}
+        ${activityDateField()}
         <label class="field"><span>Duration</span>
           <select name="minutes">${pastDurations.map(minutes => `<option value="${minutes}" ${minutes === 20 ? 'selected' : ''}>${duration(minutes * 60)}</option>`).join('')}</select>
         </label>
-        <label class="field" data-past-effort hidden><span>Stamina effort</span>
-          <select name="effort" disabled><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="vigorous">Vigorous</option></select>
-          <small>Pick the effort that best fits the workout. Vigorous minutes count double toward the weekly target; easy minutes go in the log only.</small>
-        </label>
+        ${pastEffortField('strength')}
+        ${activityNotesField()}
         <p class="form-error" role="alert" hidden></p>
         <button class="button primary" type="submit">${icon('check')} Save workout</button>
       </form>`,
@@ -510,14 +553,11 @@
   function savePastWorkout(form) {
     const data = new FormData(form);
     const category = data.get('category');
-    const endedValue = data.get('ended');
-    const ended = new Date(endedValue || '').getTime();
     const now = Date.now();
+    const ended = readActivityEnd(form.elements.ended, now);
     const minutes = Number(data.get('minutes'));
-    const error = $('.form-error', form);
-    if (!Number.isFinite(ended) || ended > now || endedValue < form.elements.ended.min || dateTimeLocal(ended) !== endedValue) {
-      error.hidden = false;
-      error.textContent = 'Choose a valid date and time in the past or the current minute.';
+    if (!Number.isFinite(ended)) {
+      formError(form, 'Choose a valid date and time in the past or the current minute.');
       return;
     }
     if (!Object.hasOwn(pastWorkoutTypes, category) || !pastDurations.includes(minutes)) return;
@@ -527,11 +567,11 @@
       id: sessionId(now), category, plan: null, manual: true,
       started: ended - seconds * 1000, ended, day: dayKey(ended), week: weekKey(ended), seconds, sets: [],
       moderateSeconds: effort === 'moderate' ? seconds : 0, vigorousSeconds: effort === 'vigorous' ? seconds : 0, distance: null,
+      notes: readNotes(form),
     };
     const oldLevel = progress(state.sessions, now)[category].level;
     if (!commit({ sessions: orderedSessions([session, ...state.sessions]) }, { requireStorage: true })) {
-      error.hidden = false;
-      error.textContent = 'Couldn’t save this workout. Check that device storage is available and try again.';
+      formError(form, 'Couldn’t save this workout. Check that device storage is available and try again.');
       return;
     }
     filter = 'all';
@@ -774,7 +814,7 @@
       body: `<dl class="facts"><div><dt>Activity</dt><dd>${activityPlan(active).name}</dd></div>
         <div><dt>Logged time</dt><dd>${duration(seconds)}</dd></div>
         ${key === 'strength' ? `<div><dt>Sets</dt><dd>${active.sets.length}</dd></div>` : ''}</dl>
-        <form class="sheet-form" data-form="save-session">
+        <form class="sheet-form" data-form="save-session" data-id="${esc(active.id)}">
           ${key === 'cardio' ? `<p class="callout">Enter only the minutes you actually spent at each effort. Easy movement still counts in your logged time.</p>
             <div class="field-pair">
               <label class="field"><span>Moderate minutes</span><input type="number" name="moderate" min="0" max="${Math.floor(seconds / 60)}" step="1" value="0" inputmode="numeric"><small>Talk, but not sing</small></label>
@@ -784,11 +824,19 @@
             <p class="form-error" role="alert" hidden></p>` : ''}
           ${key === 'strength' && !active.sets.length ? '<p class="callout">This will save your time, but you need at least one logged set for it to count toward your weekly target.</p>' : ''}
           ${key === 'focus' && seconds < 300 ? '<p class="callout">Short practices still go in the log. A practice of at least five minutes counts toward the weekly app goal.</p>' : ''}
+          ${activityNotesField(active.notes)}
           <div class="button-row"><button type="button" class="button" data-action="back-session">Back to session</button>
             <button type="submit" class="button primary">${icon('check')} Save activity</button></div>
           <div><button type="button" class="text-button" data-action="discard-confirm">Discard session</button></div>
         </form>`,
     });
+  }
+
+  function keepReviewNotes() {
+    const form = $('[data-form="save-session"]', sheet);
+    if (!form || state.active?.id !== form.dataset.id) return;
+    const notes = readNotes(form);
+    if (notes !== (state.active.notes || '')) commit({ active: { ...state.active, notes } });
   }
 
   function saveSession(form) {
@@ -810,6 +858,7 @@
       id: active.id, category: key, plan: active.plan, started: active.started, ended,
       day: dayKey(ended), week: weekKey(ended), seconds, sets: active.sets, moderateSeconds, vigorousSeconds,
       distance: data.get('distance') ? Number(data.get('distance')) : null,
+      notes: readNotes(form),
     };
     const previousLevel = progress(state.sessions)[key].level;
     commit({ active: null, sessions: orderedSessions([session, ...state.sessions]) });
@@ -851,14 +900,153 @@
     return `${strengthSetName(session, set) || `Set ${number}`} · ${plural(set.reps, 'rep')}${set.load == null ? '' : ` · ${set.load} ${unit}`}`;
   }
 
-  function showDetails(session) {
+  function showDetails(session, saved = false) {
     if (!session) return;
     openSheet({
       key: session.category, label: 'Activity log', title: activityPlan(session).name,
-      body: `<dl class="facts">${sessionFacts(session).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+      body: `${saved ? '<p class="activity-saved" role="status">Changes saved.</p>' : ''}
+        <dl class="facts">${sessionFacts(session).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+        <div class="button-row activity-actions">
+          <button class="button primary" type="button" data-action="edit-activity" data-id="${esc(session.id)}">${icon('edit')} Edit activity</button>
+          <button class="button" type="button" data-action="share-session" data-id="${esc(session.id)}">${icon('share')} Share session</button>
+        </div>
         ${session.sets.length ? `<ul class="saved-sets">${session.sets.map((set, index) => `<li>${esc(setDescription(session, set, index + 1))}</li>`).join('')}</ul>` : ''}
-        <button class="button primary full" type="button" data-action="share-session" data-id="${esc(session.id)}">${icon('share')} Share session</button>`,
+        <section class="activity-notes">
+          <h3>Workout notes</h3>
+          ${session.notes ? `<p class="note-text">${esc(session.notes)}</p>` : '<p class="empty-note">No notes yet.</p>'}
+        </section>`,
     });
+  }
+
+  function activityPlanField(session) {
+    const key = session.category;
+    if (key === 'strength') return '<p class="callout">Strength workout</p>';
+    return `<label class="field"><span>${key === 'focus' ? 'Practice' : 'Cardio activity'}</span>
+      <select name="plan">${plans[key].map((plan, index) =>
+        `<option value="${index}" ${session.plan === index ? 'selected' : ''}>${plan.name}</option>`).join('')}</select>
+    </label>`;
+  }
+
+  function activitySetsFields(session) {
+    if (!session.sets.length) return '';
+    return `<details class="edit-sets">
+      <summary>Edit ${plural(session.sets.length, 'logged set')}</summary>
+      ${session.sets.map((set, index) => `<fieldset class="choice-set edit-set">
+        <legend>Set ${index + 1}${set.move === undefined ? '' : ` · ${esc(strengthSetName(session, set))}`}</legend>
+        ${set.move === undefined ? `<label class="field"><span>Exercise name (optional)</span><input name="set-name-${index}" value="${esc(set.name)}" maxlength="60"></label>` : ''}
+        <div class="field-pair">
+          <label class="field"><span>Reps</span><input name="set-reps-${index}" type="number" min="1" max="1000" step="1" value="${set.reps}" inputmode="numeric" required></label>
+          <label class="field"><span>${set.move !== undefined && session.plan === 0 ? 'Load (kg per dumbbell)' : 'Load (kg, optional)'}</span>
+            <input name="set-load-${index}" type="number" min="0" max="1000" step="any" value="${set.load ?? ''}" inputmode="decimal">
+          </label>
+        </div>
+      </fieldset>`).join('')}
+    </details>`;
+  }
+
+  function showEditActivity(session) {
+    if (!session || importing) return;
+    const category = session.category;
+    openSheet({
+      key: category, label: 'Activity log', title: 'Edit activity',
+      body: `<form class="sheet-form" data-form="edit-activity" data-id="${esc(session.id)}">
+        ${session.manual ? pastTypeField(category) : activityPlanField(session)}
+        ${activityDateField(session.ended)}
+        <fieldset class="choice-set">
+          <legend>Duration</legend>
+          <div class="field-pair">
+            <label class="field"><span>Minutes</span><input name="minutes" type="number" min="0" step="1" value="${Math.floor(session.seconds / 60)}" inputmode="numeric" required></label>
+            <label class="field"><span>Seconds</span><input name="seconds" type="number" min="0" max="59" step="1" value="${session.seconds % 60}" inputmode="numeric" required></label>
+          </div>
+        </fieldset>
+        ${session.manual ? pastEffortField(category, recordedEffort(session)) : ''}
+        ${!session.manual && category === 'cardio' ? `<div class="field-pair">
+          <label class="field"><span>Moderate minutes</span><input name="moderate" type="number" min="0" step="any" value="${session.moderateSeconds / 60}" inputmode="decimal" required></label>
+          <label class="field"><span>Vigorous minutes</span><input name="vigorous" type="number" min="0" step="any" value="${session.vigorousSeconds / 60}" inputmode="decimal" required></label>
+        </div>
+        <label class="field"><span>Distance (km, optional)</span><input name="distance" type="number" min="0" max="1000" step="any" value="${session.distance ?? ''}" inputmode="decimal"></label>` : ''}
+        ${activitySetsFields(session)}
+        ${activityNotesField(session.notes)}
+        <p class="form-error" role="alert" hidden></p>
+        <div class="button-row">
+          <button class="button" type="button" data-action="details" data-id="${esc(session.id)}">Cancel</button>
+          <button class="button primary" type="submit">${icon('check')} Save changes</button>
+        </div>
+      </form>`,
+    });
+  }
+
+  function saveEditedActivity(form) {
+    const original = state.sessions.find(session => session.id === form.dataset.id);
+    if (!original) return;
+    const data = new FormData(form);
+    const now = Date.now();
+    const ended = readActivityEnd(form.elements.ended, now, original.ended);
+    const seconds = Number(data.get('minutes')) * 60 + Number(data.get('seconds'));
+    const category = original.manual ? data.get('category') : original.category;
+    if (!Object.hasOwn(categories, category)) return;
+    if (!Number.isFinite(ended)) {
+      formError(form, 'Choose a valid date and time in the past or the current minute.');
+      return;
+    }
+    const started = seconds === original.seconds ? original.started + (ended - original.ended) : ended - seconds * 1000;
+    if (!Number.isSafeInteger(seconds) || seconds < (original.manual ? 1 : 0) || !Number.isFinite(new Date(started).getTime())) {
+      formError(form, original.manual ? 'Enter a valid duration of at least one second.' : 'Enter a valid duration.');
+      return;
+    }
+    let moderateSeconds = 0;
+    let vigorousSeconds = 0;
+    let distance = null;
+    if (category === 'cardio') {
+      if (original.manual) {
+        const effort = data.get('effort');
+        if (original.category === 'cardio' && effort === recordedEffort(original) && seconds === original.seconds) {
+          moderateSeconds = original.moderateSeconds;
+          vigorousSeconds = original.vigorousSeconds;
+        } else {
+          moderateSeconds = effort === 'moderate' ? seconds : 0;
+          vigorousSeconds = effort === 'vigorous' ? seconds : 0;
+        }
+        distance = original.category === 'cardio' ? original.distance : null;
+      } else {
+        moderateSeconds = Math.round(Number(data.get('moderate')) * 60);
+        vigorousSeconds = Math.round(Number(data.get('vigorous')) * 60);
+        distance = data.get('distance') === '' ? null : Number(data.get('distance'));
+      }
+    }
+    if (moderateSeconds + vigorousSeconds > seconds) {
+      formError(form, 'The combined effort minutes can’t exceed your logged time.');
+      return;
+    }
+    const sets = original.sets.map((set, index) => ({
+      ...set,
+      ...(set.move === undefined ? { name: data.get(`set-name-${index}`).trim() } : {}),
+      reps: Number(data.get(`set-reps-${index}`)),
+      load: data.get(`set-load-${index}`) === '' ? null : Number(data.get(`set-load-${index}`)),
+    }));
+    const changedDate = ended !== original.ended;
+    const plan = data.has('plan') ? Number(data.get('plan')) : original.plan;
+    const changes = {
+      category, plan, started, ended, seconds, sets, moderateSeconds, vigorousSeconds, distance,
+      day: changedDate ? dayKey(ended) : original.day, week: changedDate ? weekKey(ended) : original.week,
+      notes: readNotes(form),
+    };
+    const changed = Object.entries(changes).some(([key, value]) =>
+      key === 'sets' ? JSON.stringify(value) !== JSON.stringify(original.sets) : value !== (key === 'notes' ? original.notes || '' : original[key]),
+    );
+    if (!changed) { showDetails(original); return; }
+    const edited = { ...original, ...changes, updatedAt: Math.max(now, Math.min((original.updatedAt || 0) + 1, Number.MAX_SAFE_INTEGER)) };
+    const sessions = orderedSessions(state.sessions.map(session => session.id === edited.id ? edited : session));
+    if (!commit({ sessions }, { requireStorage: true })) {
+      formError(form, 'Couldn’t save your changes. Check that device storage is available and try again.');
+      return;
+    }
+    if (page === 'activities') {
+      if (filter !== 'all' && filter !== edited.category) filter = 'all';
+      main.innerHTML = renderActivities();
+      sheetReturn = Array.from(main.querySelectorAll('[data-action="details"]')).find(button => button.dataset.id === edited.id);
+    }
+    showDetails(edited, true);
   }
 
   function sessionShare(session) {
@@ -945,14 +1133,19 @@
         return;
       }
       if (!incoming.length) { toast('This file has no activities to import.'); return; }
-      const { sessions, added, skipped } = mergeHistory(state.sessions, incoming);
-      if (!added) { toast('All activities in this file are already in your log.'); return; }
+      const { sessions, added, updated, skipped } = mergeHistory(state.sessions, incoming);
+      if (!added && !updated) { toast('All activities in this file are already in your log.'); return; }
       if (!commit({ sessions }, { requireStorage: true })) {
         toast('Not enough device storage, or storage is unavailable. Nothing was imported.');
         return;
       }
       restoreFocus = true;
-      toast(`Imported ${added === 1 ? '1 activity' : `${added} activities`}.${skipped ? ` Skipped ${plural(skipped, 'duplicate')}.` : ''}`);
+      const count = n => n === 1 ? '1 activity' : `${n} activities`;
+      toast([
+        added ? `Imported ${count(added)}.` : '',
+        updated ? `Updated ${count(updated)}.` : '',
+        skipped ? `Skipped ${skipped} ${skipped === 1 ? 'duplicate or older copy' : 'duplicates or older copies'}.` : '',
+      ].filter(Boolean).join(' '));
     } finally {
       importing = false;
       if (restoreFocus) {
@@ -1066,7 +1259,7 @@
     switch (action) {
       case 'workout': showWorkout(key); break;
       case 'guide': showGuide(); break;
-      case 'close': sheet.close(); break;
+      case 'close': keepReviewNotes(); sheet.close(); break;
       case 'open-active': showCurrentSession(); break;
       case 'pause': togglePause(); break;
       case 'finish': finishSession(); break;
@@ -1077,11 +1270,12 @@
         break;
       case 'undo-set': undoSet(); break;
       case 'back-session':
+        keepReviewNotes();
         commit({ active: { ...state.active, finishedAt: null } });
         refreshHome();
         showCurrentSession();
         break;
-      case 'discard-confirm': discardConfirm(); break;
+      case 'discard-confirm': keepReviewNotes(); discardConfirm(); break;
       case 'discard':
         commit({ active: null });
         sheet.close();
@@ -1101,6 +1295,7 @@
         $('#log-list').innerHTML = logRows();
         break;
       case 'details': showDetails(state.sessions.find(session => session.id === id)); break;
+      case 'edit-activity': showEditActivity(state.sessions.find(session => session.id === id)); break;
       case 'share-session': {
         const session = state.sessions.find(item => item.id === id);
         if (session) void share('Share session', sessionShare(session));
@@ -1135,6 +1330,7 @@
       case 'set': logSet(form); break;
       case 'save-session': saveSession(form); break;
       case 'past-workout': savePastWorkout(form); break;
+      case 'edit-activity': saveEditedActivity(form); break;
       case 'profile': {
         const name = form.elements.name.value.trim();
         if (!name) {
@@ -1153,20 +1349,27 @@
   document.addEventListener('change', event => {
     if (event.target.id === 'profile-photo') void pickPhoto(event.target);
     if (event.target.id === 'history-file') void importHistory(event.target);
-    if (event.target.name === 'category' && event.target.form?.dataset.form === 'past-workout') showPastEffort(event.target.form);
+    if (event.target.name === 'category' && ['past-workout', 'edit-activity'].includes(event.target.form?.dataset.form)) {
+      showPastEffort(event.target.form);
+    }
   });
   document.addEventListener('input', event => {
     if (event.target.name === 'name') event.target.setCustomValidity('');
-    if (['save-session', 'past-workout'].includes(event.target.form?.dataset.form)) {
+    if (['save-session', 'past-workout', 'edit-activity'].includes(event.target.form?.dataset.form)) {
       const error = $('.form-error', event.target.form);
       if (error) error.hidden = true;
     }
   });
+  sheet.addEventListener('invalid', event => {
+    const sets = event.target.closest('.edit-sets');
+    if (sets) sets.open = true;
+  }, true);
   $('.skip').addEventListener('click', event => {
     event.preventDefault();
     main.focus();
   });
   sheet.addEventListener('close', () => {
+    keepReviewNotes();
     if (sheetReturn?.isConnected && sheetReturn !== document.body) sheetReturn.focus({ preventScroll: true });
     else if (document.activeElement === document.body) main.focus({ preventScroll: true });
     sheetReturn = null;

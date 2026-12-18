@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `jalu-fitness:${self.registration.scope}:`;
-const CACHE = `${CACHE_PREFIX}v7`;
+const CACHE = `${CACHE_PREFIX}v8`;
 const scope = self.registration.scope;
 const shell = [
   './index.html', './styles.css', './training.js', './history.js', './training-notes.js', './app.js', './manifest.webmanifest',

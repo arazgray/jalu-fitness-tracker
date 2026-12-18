@@ -301,6 +301,7 @@ input:not([type="file"]), select, textarea {
 }
 input[type="datetime-local"] { display: block; }
 input[type="datetime-local"]::-webkit-date-and-time-value { text-align: start; }
+.workout-notes-input { min-height: 88px; resize: vertical; line-height: 1.45; }
 input:invalid:not(:placeholder-shown) { border-color: #ac647d; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .button-row > .button { flex: 1 0 auto; }
@@ -370,6 +371,17 @@ dialog::backdrop { background: #08070bd4; backdrop-filter: blur(4px); }
 .facts div { display: flex; justify-content: space-between; gap: 11px; padding: 7px 0; border-bottom: 1px solid #35323d; font-size: .81rem; }
 .facts dt { color: var(--muted); }
 .facts dd { text-align: right; }
+.activity-actions { margin-bottom: 14px; }
+.activity-saved { margin-bottom: 8px; color: var(--green); font-size: .8rem; font-weight: 650; }
+.activity-notes { padding: 10px; border: 1px solid #35323d; border-radius: 8px; background: #131218; }
+.activity-notes h3 { font-size: .8rem; }
+.activity-notes p { font-size: .82rem; line-height: 1.5; margin-top: 5px; }
+.activity-notes .note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.activity-notes .empty-note { color: var(--muted); }
+.edit-sets { border: 1px solid #35323d; border-radius: 8px; background: #131218; }
+.edit-sets summary { padding: 12px; min-height: 44px; cursor: pointer; font-size: .8rem; font-weight: 650; }
+.edit-set { margin: 0 10px 10px; padding: 0 8px 8px; border: 1px solid #35323d; border-radius: 7px; }
+.edit-set legend { padding: 0 5px 4px; color: var(--muted); }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 7px; }
 .form-error { color: #ffb5c9; font-size: .76rem; }
 .reference-list, .level-list, .saved-sets { padding-left: 20px; display: grid; gap: 7px; margin-bottom: 14px; color: #d4ced9; font-size: .8rem; line-height: 1.48; }
