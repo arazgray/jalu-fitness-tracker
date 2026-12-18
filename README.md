@@ -22,6 +22,8 @@ In **Account**, give the player profile your own name and photo.
 
 The four levels track how often you meet your weekly targets. A missed week won't erase a level. **How levels work** on Home explains what counts and links to CDC, ACSM, and NIH guidance. The levels aren't fitness or health scores.
 
+The **Training note** on Home starts with a random tip and cycles through 21 notes. Use the arrows to browse or pause on one you'd like to keep reading.
+
 ## Take it offline
 
 Open the [live app](https://arazgray.github.io/jalu-fitness-tracker/) once while online and wait for **Offline ready** in the header. To add it to your home screen, use Safari's **Share → Add to Home Screen** on iPhone, or your browser's install menu on Android or desktop.

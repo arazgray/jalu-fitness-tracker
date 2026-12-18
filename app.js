@@ -14,6 +14,7 @@
   const refreshIndicator = $('#refresh-indicator');
   const refreshLabel = $('#refresh-label');
   const storageKey = `jalu.fitness.v1:${new URL('./', location.href).pathname}`;
+  const noteCarousel = window.JaluNotes.createCarousel(`${storageKey}:training-note`, () => !sheet.open);
   const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const datedYearLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   const weekDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -46,6 +47,7 @@
     chevron: '<path d="m9 6 6 6-6 6"/>',
     arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
     play: '<path fill="currentColor" stroke="none" d="M7 4.2a.7.7 0 0 1 1.05-.6l12 7.8a.7.7 0 0 1 0 1.2l-12 7.8a.7.7 0 0 1-1.05-.6Z"/>',
+    pause: '<path d="M9 5v14m6-14v14" stroke-width="2.75"/>',
     hourglass: '<path d="M6 3h12M6 21h12M7 3v3c0 3 5 6 5 6s5-3 5-6V3M7 21v-3c0-3 5-6 5-6s5 3 5 6v3"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>',
@@ -331,13 +333,21 @@
           </li>`).join('')}</ul>
           <p class="weekly-foot">${esc(dateRange())} · Cardio uses moderate-equivalent minutes.</p>
         </section>
-        <section class="panel field-note">
-          <div class="note-icon">${icon('spark')}</div>
-          <div><span class="eyebrow">Training note</span>
-            <h2>Rest days count, too.</h2>
-            <p>Give the same muscles time to recover. An easy walk or a few quiet minutes is a good option between lifts.</p>
-            <button class="text-button" type="button" data-action="guide">How levels work ${icon('arrow')}</button>
+        <section class="panel field-note" aria-labelledby="training-note-title" aria-roledescription="carousel" data-training-notes>
+          <div class="note-header">
+            <div class="note-label"><span class="note-icon">${icon('spark')}</span><h2 class="eyebrow" id="training-note-title">Training note</h2></div>
+            <span class="note-count" data-note-count aria-hidden="true"></span>
           </div>
+          <div class="note-viewport" data-note-viewport></div>
+          <div class="note-footer">
+            <button class="text-button" type="button" data-action="guide">How levels work ${icon('arrow')}</button>
+            <div class="note-controls" role="group" aria-label="Training note controls">
+              <button class="icon-button" type="button" data-note-step="-1" aria-label="Previous training note">${icon('chevron', 'note-previous')}</button>
+              <button class="icon-button" type="button" data-note-toggle aria-label="Pause training notes"><span data-note-play hidden>${icon('play')}</span><span data-note-pause>${icon('pause')}</span></button>
+              <button class="icon-button" type="button" data-note-step="1" aria-label="Next training note">${icon('chevron')}</button>
+            </div>
+          </div>
+          <span class="note-announcement" data-note-announcement aria-live="polite" aria-atomic="true"></span>
         </section>
       </aside>
     </div>`;
@@ -548,10 +558,13 @@
   function renderPage() {
     nav.innerHTML = Object.entries(sections).map(([key, [name, symbol]]) => `<a href="#${key}" ${page === key ? 'aria-current="page"' : ''}>${icon(symbol)}${name}</a>`).join('');
     main.innerHTML = page === 'activities' ? renderActivities() : page === 'account' ? renderAccount() : renderHome();
+    noteCarousel.mount($('[data-training-notes]', main));
   }
 
   function refreshHome() {
-    if (page === 'home') main.innerHTML = renderHome();
+    if (page !== 'home') return;
+    main.innerHTML = renderHome();
+    noteCarousel.mount($('[data-training-notes]', main));
   }
 
   function openSheet({ title, label, key = '', body, minimize = false }) {
@@ -566,6 +579,7 @@
       </header>${body}
     </div>`;
     if (!wasOpen) sheet.showModal();
+    noteCarousel.schedule();
     sheet.scrollTop = 0;
     $('#sheet-title').focus({ preventScroll: true });
   }
@@ -1156,6 +1170,7 @@
     if (sheetReturn?.isConnected && sheetReturn !== document.body) sheetReturn.focus({ preventScroll: true });
     else if (document.activeElement === document.body) main.focus({ preventScroll: true });
     sheetReturn = null;
+    noteCarousel.schedule();
   });
 
   function tick() {
