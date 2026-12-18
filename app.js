@@ -6,6 +6,7 @@
     recovery, recoveryTime, clock, longDate, strengthSetName,
   } = window.JaluTraining;
   const { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions } = window.JaluHistory;
+  const { makeShareImage } = window.JaluShareCards;
   const $ = (selector, root = document) => root.querySelector(selector);
   const main = $('#main');
   const nav = $('#nav');
@@ -22,6 +23,7 @@
   const defaultProfile = { name: 'Jason', avatar: '' };
   const pastWorkoutTypes = { strength: 'Strength', cardio: 'Stamina', focus: 'Focus' };
   const pastDurations = [5, 10, 15, 20, 30, 45, 60, 90, 120, 150, 180];
+  const appUrl = 'https://arazgray.github.io/jalu-fitness-tracker/';
   let storageOK = true;
   let offlineReady = false;
   let installPrompt = null;
@@ -36,6 +38,9 @@
   let refreshing = false;
   let importing = false;
   let pull = null;
+  let selectedWeek = null;
+  let weekSwipe = null;
+  let sharePreview = null;
 
   const marks = {
     heart: '<path fill="currentColor" stroke="none" d="M12 21.1 3.5 13C-2.3 7.5 6.2 1 12 7c5.8-6 14.3.5 8.5 6L12 21.1Z"/>',
@@ -101,11 +106,16 @@
     return storageOK;
   }
 
+  function deviceStatus() {
+    if (!storageOK) return 'Device storage is unavailable. Changes may not be saved.';
+    if (!navigator.onLine) return 'You’re offline. Your saved app and history are still available.';
+    return offlineReady ? 'Offline ready. Jalu can open without a connection.'
+      : 'After your first visit on HTTPS or localhost, Jalu can open offline.';
+  }
+
   function renderDevice() {
-    const badge = $('.device-badge');
-    badge.toggleAttribute('data-warning', !storageOK);
-    $('#device-label').textContent = !storageOK ? 'Storage unavailable'
-      : !navigator.onLine ? 'Offline' : offlineReady ? 'Offline ready' : 'On-device';
+    const status = $('#device-status', main);
+    if (status) status.textContent = deviceStatus();
   }
 
   function toast(message) {
@@ -262,11 +272,69 @@
     return `<div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(ratio * 100)}" ${data}><span style="--amount:${ratio * 100}%"></span></div>`;
   }
 
-  function dateRange() {
-    const monday = new Date(`${weekKey(Date.now())}T12:00:00`);
+  function dateRange(start) {
+    const monday = new Date(`${start}T12:00:00`);
     const sunday = new Date(monday);
     sunday.setDate(monday.getDate() + 6);
-    return `${weekDate.format(monday)} – ${weekDate.format(sunday)}`;
+    const year = monday.getFullYear();
+    const endYear = sunday.getFullYear();
+    return `${weekDate.format(monday)}${year !== endYear ? `, ${year}` : ''} – ${weekDate.format(sunday)}${endYear !== new Date().getFullYear() || year !== endYear ? `, ${endYear}` : ''}`;
+  }
+
+  function shiftWeek(start, steps) {
+    const date = new Date(`${start}T12:00:00`);
+    date.setDate(date.getDate() + steps * 7);
+    return dayKey(date);
+  }
+
+  function weekBounds() {
+    const current = weekKey(Date.now());
+    let first = shiftWeek(current, -1);
+    for (const session of state.sessions) {
+      if (session.week < first) first = session.week;
+    }
+    const start = selectedWeek ? (selectedWeek < first ? first : selectedWeek > current ? current : selectedWeek) : current;
+    return { first, current, start };
+  }
+
+  function statsForWeek(start) {
+    return progress(state.sessions, new Date(`${start}T12:00:00`).getTime());
+  }
+
+  function weeklyPanel(direction = 0) {
+    const { first, current, start } = weekBounds();
+    const stats = statsForWeek(start);
+    return `<div class="weekly-head">
+      <div><p class="eyebrow">${start === current ? 'This week' : 'Past week'}</p><h2 id="weekly-title">Weekly targets</h2></div>
+      <button class="icon-button" type="button" aria-label="Share weekly targets" data-action="share-week">${icon('share')}</button>
+    </div>
+    <div class="week-switcher" role="group" aria-label="Browse weekly targets">
+      <button class="icon-button plain-icon" type="button" aria-label="Previous week" aria-disabled="${start <= first}" data-action="step-week" data-step="-1">${icon('chevron', 'note-previous')}</button>
+      <span class="week-range" data-week-swipe>${esc(dateRange(start))}</span>
+      <button class="icon-button plain-icon" type="button" aria-label="Next week" aria-disabled="${start >= current}" data-action="step-week" data-step="1">${icon('chevron')}</button>
+    </div>
+    <div class="weekly-swipe" data-week-swipe>
+      <ul class="weekly-meters" ${direction ? `data-slide-from="${direction < 0 ? 'left' : 'right'}"` : ''}>
+        ${Object.entries(categories).map(([key, cat]) => `<li class="${key}">
+          <div class="metric-caption"><span class="metric-name">${icon(cat.icon)}${cat.short}</span>
+            <span class="metric-value">${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}</span></div>
+          ${meter(stats[key].weekRatio, `${cat.short} weekly target`)}
+        </li>`).join('')}
+      </ul>
+    </div>
+    <p class="weekly-foot">Cardio uses moderate-equivalent minutes.</p>`;
+  }
+
+  function stepWeek(direction, focusControl = false) {
+    const content = $('[data-weekly-content]', main);
+    if (!content) return;
+    const { first, current, start } = weekBounds();
+    const next = shiftWeek(start, direction);
+    if (next < first || next > current) return;
+    selectedWeek = next === current ? null : next;
+    content.innerHTML = weeklyPanel(direction);
+    $('[data-week-announcement]', main).textContent = `Weekly targets for ${dateRange(next)}`;
+    if (focusControl) $(`[data-step="${direction}"]`, content).focus({ preventScroll: true });
   }
 
   function renderCard(key, stat, cooldown) {
@@ -323,16 +391,9 @@
         <div class="training-stack">${Object.keys(categories).map(key => renderCard(key, stats[key], cooldown)).join('')}</div>
       </section>
       <aside class="side-stack" aria-label="Weekly progress and training notes">
-        <section class="panel weekly">
-          <div class="weekly-head">
-            <div><p class="eyebrow">This week</p><h2>Weekly targets</h2></div>${icon('calendar')}
-          </div>
-          <ul class="weekly-meters">${Object.entries(categories).map(([key, cat]) => `<li class="${key}">
-            <div class="metric-caption"><span class="metric-name">${icon(cat.icon)}${cat.short}</span>
-              <span class="metric-value">${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}</span></div>
-            ${meter(stats[key].weekRatio, `${cat.short} weekly target`)}
-          </li>`).join('')}</ul>
-          <p class="weekly-foot">${esc(dateRange())} · Cardio uses moderate-equivalent minutes.</p>
+        <section class="panel weekly" aria-labelledby="weekly-title">
+          <div data-weekly-content>${weeklyPanel()}</div>
+          <span class="visually-hidden" data-week-announcement aria-live="polite"></span>
         </section>
         <section class="panel field-note" aria-labelledby="training-note-title" aria-roledescription="carousel" data-training-notes>
           <div class="note-header">
@@ -348,21 +409,25 @@
               <button class="icon-button" type="button" data-note-step="1" aria-label="Next training note">${icon('chevron')}</button>
             </div>
           </div>
-          <span class="note-announcement" data-note-announcement aria-live="polite" aria-atomic="true"></span>
+          <span class="visually-hidden" data-note-announcement aria-live="polite" aria-atomic="true"></span>
         </section>
       </aside>
     </div>`;
   }
 
-  function totals() {
-    return state.sessions.reduce((sum, session) => {
+  function totals(sessions = state.sessions) {
+    return sessions.reduce((sum, session) => {
       sum.count++;
       sum.seconds += session.seconds;
       sum.by[session.category]++;
+      sum.secondsBy[session.category] += session.seconds;
       sum.cardioSeconds += (session.moderateSeconds || 0) + 2 * (session.vigorousSeconds || 0);
       sum.sets += session.sets.length;
       return sum;
-    }, { count: 0, seconds: 0, cardioSeconds: 0, sets: 0, by: { strength: 0, cardio: 0, focus: 0 } });
+    }, {
+      count: 0, seconds: 0, cardioSeconds: 0, sets: 0,
+      by: { strength: 0, cardio: 0, focus: 0 }, secondsBy: { strength: 0, cardio: 0, focus: 0 },
+    });
   }
 
   function logRows() {
@@ -379,7 +444,10 @@
     }
     const thisYear = new Date().getFullYear();
     return [...grouped].sort(([a], [b]) => b.localeCompare(a)).map(([day, sessions]) => `<section class="log-day">
-      <h3 class="eyebrow">${esc((Number(day.slice(0, 4)) === thisYear ? dateLabel : datedYearLabel).format(new Date(`${day}T12:00:00`)))}</h3>
+      <div class="log-day-head">
+        <h3 class="eyebrow">${esc((Number(day.slice(0, 4)) === thisYear ? dateLabel : datedYearLabel).format(new Date(`${day}T12:00:00`)))}</h3>
+        <button class="icon-button plain-icon day-share" type="button" aria-label="Share stats for ${esc(longDate.format(new Date(`${day}T12:00:00`)))}" data-action="share-day" data-day="${esc(day)}">${icon('share')}<span>Share day</span></button>
+      </div>
       ${sessions.map(session => {
         const cat = categories[session.category];
         return `<div class="log-row ${session.category}">
@@ -387,7 +455,6 @@
             <span class="log-icon">${icon(cat.icon)}</span>
             <span><strong>${activityPlan(session).name}</strong><small>${cat.short} · ${duration(session.seconds)} · ${esc(clock.format(session.ended))}${session.manual ? ' · Manual' : ''}</small></span>
           </button>
-          <button class="icon-button plain-icon" type="button" aria-label="Share ${activityPlan(session).name}" data-action="share-session" data-id="${esc(session.id)}">${icon('share')}</button>
         </div>`;
       }).join('')}
     </section>`).join('');
@@ -399,7 +466,7 @@
       <div class="activity-heading-row"><h1>Activities</h1>
         <button class="button primary" type="button" data-action="add-workout">${icon('plus')} Add workout</button>
       </div>
-      <p>Add past workouts, check your totals, or share a session.</p>
+      <p>Add past workouts, check your totals, or share a day’s stats.</p>
     </header>
     <div class="page-layout activity-layout">
       <section class="panel summary-panel">
@@ -455,7 +522,7 @@
       </section>
       <section class="panel settings-panel">
         <h2>Offline and privacy</h2>
-        <p>${offlineReady ? 'Jalu is ready to open offline.' : 'After your first visit on HTTPS or localhost, Jalu can open offline.'}</p>
+        <p id="device-status">${deviceStatus()}</p>
         <p>No account or sync server. Clearing site data removes your profile and training history. Nothing is shared unless you choose to share it.</p>
         <div class="settings-actions">
           <button class="text-button" type="button" data-action="install">${icon('download')} Install on your device</button>
@@ -490,7 +557,7 @@
   function activityNotesField(notes = '') {
     return `<label class="field"><span>Workout notes (optional)</span>
       <textarea class="workout-notes-input" name="notes" maxlength="${maxNoteLength}" rows="3" placeholder="How did it go?">${esc(notes)}</textarea>
-      <small>Included in history exports, but not in shared session summaries.</small>
+      <small>Included in history exports, but not when you share your stats.</small>
     </label>`;
   }
 
@@ -608,6 +675,7 @@
   }
 
   function openSheet({ title, label, key = '', body, minimize = false }) {
+    clearSharePreview();
     const wasOpen = sheet.open;
     if (!wasOpen) sheetReturn = document.activeElement;
     sheetInner.innerHTML = `<div class="sheet-content ${key}">
@@ -906,9 +974,8 @@
       key: session.category, label: 'Activity log', title: activityPlan(session).name,
       body: `${saved ? '<p class="activity-saved" role="status">Changes saved.</p>' : ''}
         <dl class="facts">${sessionFacts(session).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-        <div class="button-row activity-actions">
-          <button class="button primary" type="button" data-action="edit-activity" data-id="${esc(session.id)}">${icon('edit')} Edit activity</button>
-          <button class="button" type="button" data-action="share-session" data-id="${esc(session.id)}">${icon('share')} Share session</button>
+        <div class="activity-actions">
+          <button class="button primary full" type="button" data-action="edit-activity" data-id="${esc(session.id)}">${icon('edit')} Edit activity</button>
         </div>
         ${session.sets.length ? `<ul class="saved-sets">${session.sets.map((set, index) => `<li>${esc(setDescription(session, set, index + 1))}</li>`).join('')}</ul>` : ''}
         <section class="activity-notes">
@@ -1049,45 +1116,131 @@
     showDetails(edited, true);
   }
 
-  function sessionShare(session) {
-    return [
-      `Jalu Fitness — ${activityPlan(session).name}`,
-      ...sessionFacts(session).map(([label, value]) => `${label}: ${value}`),
-      ...session.sets.map((set, index) => `• ${setDescription(session, set, index + 1)}`),
-    ].join('\n');
+  function naturalList(items) {
+    if (items.length < 2) return items[0] || '';
+    if (items.length === 2) return items.join(' and ');
+    return `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
   }
 
-  function totalShare() {
-    const sum = totals();
-    const stats = progress(state.sessions);
-    return [
-      'Jalu Fitness — All-time stats', `${plural(sum.count, 'session')} · ${duration(sum.seconds)} logged`,
-      `Strength: ${plural(sum.by.strength, 'session')}, ${plural(sum.sets, 'set')} · Level ${stats.strength.level}/4`,
-      `Cardio: ${plural(sum.by.cardio, 'session')}, ${duration(sum.cardioSeconds)} moderate-equivalent · Level ${stats.cardio.level}/4`,
-      `Focus: ${plural(sum.by.focus, 'session')} · Level ${stats.focus.level}/4`,
-    ].join('\n');
+  function finishShareModel(model, text) {
+    return {
+      ...model,
+      name: state.profile.name,
+      avatar: displayAvatar(state.profile.avatar),
+      url: appUrl,
+      caption: `${text}\n\nRecord and share yours with #Jalu: ${appUrl}`,
+    };
   }
 
-  async function share(title, text) {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title, text });
-        return;
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-      }
-    }
+  function sessionStatsShare(day) {
+    const sessions = day ? state.sessions.filter(session => session.day === day) : state.sessions;
+    if (day && !sessions.length) return;
+    const sum = totals(sessions);
+    const today = dayKey(Date.now());
+    const period = day ? datedYearLabel.format(new Date(`${day}T12:00:00`)) : 'All time';
+    const title = day ? day === today ? 'Today’s Jalu stats' : 'My Jalu day' : 'My all-time Jalu stats';
+    const summary = `${plural(sum.count, 'session')} · ${duration(sum.seconds)} logged`;
+    const description = key => {
+      if (!sum.by[key]) return 'No sessions logged';
+      const time = duration(sum.secondsBy[key]);
+      if (key === 'strength' && sum.sets) return `${time} · ${plural(sum.sets, 'set')}`;
+      if (key === 'cardio' && sum.cardioSeconds) return `${time} · ${duration(sum.cardioSeconds)} moderate-equivalent`;
+      return time;
+    };
+    const rows = Object.entries(categories).map(([key, cat]) => ({
+      key, label: cat.short, value: plural(sum.by[key], 'session'), detail: description(key),
+    }));
+    const breakdown = Object.entries(categories).filter(([key]) => sum.by[key]).map(([key, cat]) => {
+      const details = description(key).replace(' · ', ', ');
+      return `${plural(sum.by[key], `${cat.short.toLowerCase()} session`)} (${details})`;
+    });
+    const intro = day && day !== today ? `${title} · ${period}` : title;
+    const text = breakdown.length
+      ? `${intro}\nI logged ${naturalList(breakdown)}${day ? '.' : ` for ${duration(sum.seconds)} in all.`}`
+      : `${intro}\nNo workouts logged yet.`;
+    return finishShareModel({ title, period, summary, rows, filename: `jalu-${day || 'all-time'}.png` }, text);
+  }
+
+  function weeklyStatsShare() {
+    const { start } = weekBounds();
+    const stats = statsForWeek(start);
+    const period = dateRange(start);
+    const title = 'My Jalu week';
+    const hit = Object.values(stats).filter(value => value.weekRatio >= 1).length;
+    const summary = `${hit} of ${Object.keys(categories).length} weekly targets met`;
+    const rows = Object.entries(categories).map(([key, cat]) => ({
+      key, label: cat.short, value: `${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}`, ratio: stats[key].weekRatio,
+      detail: key === 'cardio' ? 'Moderate-equivalent minutes' : key === 'strength' ? 'Strength training days' : 'Meditation days',
+    }));
+    const text = [
+      `${title} · ${period}`,
+      hit ? `I met ${hit} of my ${rows.length} weekly targets:` : 'Here’s how I did against my weekly targets:',
+      ...rows.map(row => `${row.label}: ${row.value.replace(' / ', ' of ')}${row.key === 'cardio' ? ' (moderate-equivalent)' : ''}`),
+    ].join('\n');
+    return finishShareModel({ title, period, summary, rows, filename: `jalu-week-${start}.png` }, text);
+  }
+
+  function clearSharePreview() {
+    if (sharePreview?.url) URL.revokeObjectURL(sharePreview.url);
+    sharePreview = null;
+  }
+
+  async function showShareCard(model) {
+    if (!model) return;
     openSheet({
-      label: 'Share', title,
+      label: 'Share stats', title: model.title,
       body: `<div class="sheet-form">
-        <label class="field"><span>Share text</span><textarea class="share-text" readonly>${esc(text)}</textarea></label>
+        <p class="share-privacy">The image includes your profile name and photo. Workout notes aren’t shared.</p>
+        <div class="share-image-frame">
+          <p class="share-loading" role="status">Creating your share card…</p>
+          <img class="share-image" alt="${esc(`${model.title} for ${model.name}. ${model.summary}.`)}"
+            width="1080" height="1080" hidden>
+        </div>
+        <label class="field"><span>Caption</span><textarea class="share-text" readonly>${esc(model.caption)}</textarea></label>
         <div class="button-row">
-          <button class="button primary" type="button" data-action="copy">Copy text</button>
-          <button class="button" type="button" data-action="download">${icon('download')} Download text</button>
+          <button class="button primary" type="button" data-action="send-share" ${navigator.share ? '' : 'hidden'}>${icon('share')} <span data-share-button-label>Share caption</span></button>
+          <button class="button" type="button" data-action="download-card" disabled>${icon('download')} Download image</button>
+          <button class="button" type="button" data-action="copy-caption">Copy caption</button>
         </div>
         <p class="avatar-note" id="share-status" role="status"></p>
       </div>`,
     });
+    const preview = { model, url: null, files: null };
+    sharePreview = preview;
+    try {
+      const blob = await makeShareImage(model);
+      if (sharePreview !== preview || !sheet.open) return;
+      preview.url = URL.createObjectURL(blob);
+      const image = $('.share-image', sheet);
+      image.src = preview.url;
+      image.hidden = false;
+      $('.share-loading', sheet).hidden = true;
+      $('[data-action="download-card"]', sheet).disabled = false;
+      if (navigator.share && navigator.canShare) {
+        const files = [new File([blob], model.filename, { type: 'image/png' })];
+        if (navigator.canShare({ files })) {
+          preview.files = files;
+          $('[data-share-button-label]', sheet).textContent = 'Share image';
+        }
+      }
+    } catch {
+      if (sharePreview === preview && !preview.url) $('.share-loading', sheet).textContent = 'Couldn’t create an image. You can still copy or share the caption.';
+    }
+  }
+
+  async function sendShareCard() {
+    const preview = sharePreview;
+    if (!preview || !navigator.share) return;
+    const status = $('#share-status', sheet);
+    try {
+      await navigator.share({
+        title: preview.model.title,
+        text: preview.model.caption,
+        ...(preview.files ? { files: preview.files } : {}),
+      });
+    } catch (error) {
+      if (error.name !== 'AbortError' && status.isConnected) status.textContent = 'Sharing didn’t open. You can download the image or copy the caption instead.';
+    }
   }
 
   async function copyShare() {
@@ -1103,14 +1256,18 @@
     }
   }
 
-  function downloadFile(text, name, type) {
-    const url = URL.createObjectURL(new Blob([text], { type }));
+  function saveDownload(url, name) {
     const link = document.createElement('a');
     link.href = url;
     link.download = name;
     document.body.append(link);
     link.click();
     link.remove();
+  }
+
+  function downloadFile(text, name, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    saveDownload(url, name);
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
 
@@ -1296,17 +1453,18 @@
         break;
       case 'details': showDetails(state.sessions.find(session => session.id === id)); break;
       case 'edit-activity': showEditActivity(state.sessions.find(session => session.id === id)); break;
-      case 'share-session': {
-        const session = state.sessions.find(item => item.id === id);
-        if (session) void share('Share session', sessionShare(session));
+      case 'step-week': stepWeek(Number(target.dataset.step), true); break;
+      case 'share-day': void showShareCard(sessionStatsShare(target.dataset.day)); break;
+      case 'share-total': void showShareCard(sessionStatsShare()); break;
+      case 'share-week': void showShareCard(weeklyStatsShare()); break;
+      case 'send-share': void sendShareCard(); break;
+      case 'download-card':
+        if (sharePreview?.url) saveDownload(sharePreview.url, sharePreview.model.filename);
         break;
-      }
-      case 'share-total': void share('Share total stats', totalShare()); break;
       case 'add-workout': showPastWorkout(); break;
       case 'export-history': exportHistory(); break;
       case 'import-history': $('#history-file').click(); break;
-      case 'copy': void copyShare(); break;
-      case 'download': downloadFile($('.share-text', sheet).value, 'jalu-fitness.txt', 'text/plain;charset=utf-8'); break;
+      case 'copy-caption': void copyShare(); break;
       case 'pick-photo': $('#profile-photo').click(); break;
       case 'remove-photo':
         profileAvatar = '';
@@ -1321,6 +1479,21 @@
   }
 
   document.addEventListener('click', click);
+  main.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.pointerType === 'touch' && event.target.closest('[data-week-swipe]')) {
+      weekSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+  });
+  document.addEventListener('pointerup', event => {
+    if (weekSwipe?.id !== event.pointerId) return;
+    const dx = event.clientX - weekSwipe.x;
+    const dy = event.clientY - weekSwipe.y;
+    weekSwipe = null;
+    if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.5) stepWeek(dx > 0 ? -1 : 1);
+  });
+  document.addEventListener('pointercancel', event => {
+    if (weekSwipe?.id === event.pointerId) weekSwipe = null;
+  });
   document.addEventListener('submit', event => {
     const form = event.target;
     if (!form.dataset.form) return;
@@ -1370,6 +1543,7 @@
   });
   sheet.addEventListener('close', () => {
     keepReviewNotes();
+    if (!sheet.open) clearSharePreview();
     if (sheetReturn?.isConnected && sheetReturn !== document.body) sheetReturn.focus({ preventScroll: true });
     else if (document.activeElement === document.body) main.focus({ preventScroll: true });
     sheetReturn = null;
