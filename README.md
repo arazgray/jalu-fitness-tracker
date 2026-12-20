@@ -5,18 +5,20 @@ The fitness app from the GTA VI phone, reimagined for your own workouts. Log a s
 **[Open Jalu Fitness ↗](https://arazgray.github.io/jalu-fitness-tracker/)**
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="224" alt="Home screen with Strength, Cardio, and Focus rings and the Strength workout window">
-  <img src="docs/screenshots/strength.png" width="224" alt="Strength session timer with optional exercise name and load fields for logging sets">
-  <img src="docs/screenshots/activities.png" width="224" alt="Activities screen showing example sessions, all-time stats, and a share button">
+  <img src="docs/screenshots/home.png" width="224" alt="Home screen with workout rings and a four-day training schedule">
+  <img src="docs/screenshots/strength.png" width="224" alt="Strength session timer with a Finish button and optional set logging">
+  <img src="docs/screenshots/activities.png" width="224" alt="Activities screen showing a visual breakdown of logged time across strength, cardio, and focus">
 </p>
 
 ## From the workout window to your activity log
 
-On **Home**, start the timer for any strength routine and log sets if you want. You can add your own exercise names and loads. Time a walk, run, ride, or treadmill session, or follow a guided meditation timer. Strength has a rest timer between sets and a recovery reminder after the workout. Cardio lets you log how many minutes you spent at moderate or vigorous effort and how far you went.
+On **Home**, tap Strength, Cardio, or Focus to start the timer. Tap **Finish** to save the session. Strength can optionally log sets, reps, and loads. Use **Edit activity** to add notes or count moderate and vigorous cardio minutes toward the weekly target.
+
+Use **Workout mode → Set plan** to [choose your training days and set a time for each](docs/screenshots/schedule.png). Unselected days are marked as rest days, and Home shows your next planned workout. The schedule repeats weekly on this device and doesn’t block workouts on rest days.
 
 In **Activities**, tap **Add workout** to log something you already did. Choose Strength, Stamina, or Focus, then set the date and duration. Past workouts count toward the week you did them, even if you didn't start a timer. Add a note when saving a workout, or open an existing entry and tap **Edit activity** to update it.
 
-Share a day or your all-time stats from **Activities**, or swipe through **Weekly targets** on Home to share a selected week. Each share includes a caption and a downloadable image with your profile name, avatar, and the Jalu logo. Workout notes stay out of shared stats.
+The visual **Total stats** card in **Activities** shows logged time, sessions, and a breakdown by category. Share a day or your all-time stats, or swipe through **Weekly targets** on Home to share a selected week. Each share includes a caption and a downloadable image with your profile name, avatar, and the Jalu logo. Workout notes stay out of shared stats.
 
 To move your log from desktop to phone, use **Activities → Export**, transfer the JSON file, then open **Activities → Import** on your phone. Imports skip duplicates and replace older copies with newer edits. The file includes finished activities and their notes; your profile and any running timer stay on their original device.
 

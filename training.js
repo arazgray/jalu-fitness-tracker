@@ -58,8 +58,38 @@
     return dayKey(date);
   }
 
+  const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const validTrainingTime = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const weekdayIndex = date => (date.getDay() + 6) % 7;
+
+  function normalizeSchedule(value) {
+    if (!Array.isArray(value) || value.length !== 7) return null;
+    const days = value.map(time => validTrainingTime(time) ? time : null);
+    return days.some(Boolean) ? days : null;
+  }
+
+  function weeklySchedule(schedule, now = Date.now()) {
+    if (!schedule) return null;
+    const date = new Date(now);
+    const today = weekdayIndex(date);
+    let next = null;
+    for (let offset = 0; offset <= weekDays.length; offset++) {
+      const index = (today + offset) % weekDays.length;
+      if (!schedule[index]) continue;
+      const [hour, minute] = schedule[index].split(':').map(Number);
+      const session = new Date(date);
+      session.setDate(date.getDate() + offset);
+      session.setHours(hour, minute, 0, 0);
+      if (session.getTime() + 60000 > now) {
+        next = { index, date: session, today: offset === 0 };
+        break;
+      }
+    }
+    return { today, training: Boolean(schedule[today]), count: schedule.filter(Boolean).length, next };
+  }
+
   function isStrengthDay(session) {
-    return session.category === 'strength' && (session.manual === true || session.sets.length > 0);
+    return session.category === 'strength' && (session.seconds > 0 || session.sets.length > 0);
   }
 
   function tally(week, session) {
@@ -126,6 +156,6 @@
 
   window.JaluTraining = {
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
-    recovery, recoveryTime, clock, longDate, strengthSetName,
+    recovery, recoveryTime, clock, longDate, strengthSetName, weekDays, validTrainingTime, normalizeSchedule, weeklySchedule,
   };
 })();

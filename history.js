@@ -3,7 +3,7 @@
 
   const { categories, plans } = window.JaluTraining;
   const format = 'jalu-fitness.activities';
-  const version = 2;
+  const version = 3;
   const maxBackupBytes = 8 * 1024 * 1024;
   const maxNoteLength = 1500;
   const validDate = (time) => Number.isSafeInteger(time) && Number.isFinite(new Date(time).getTime());
@@ -46,7 +46,7 @@
     const cardio = category === 'cardio';
     const maxEffort = cardio ? seconds : 0;
     const validPlan = manual ? plan === null && seconds > 0 && !sets.length
-      : strength ? plan === null || plan === 0 || plan === 1 : integerInRange(plan, 0, plans[category].length - 1);
+      : plan === null || (strength ? plan === 0 || plan === 1 : integerInRange(plan, 0, plans[category].length - 1));
     if (!validPlan || (!strength && sets.length) ||
       !integerInRange(moderateSeconds, 0, maxEffort) || !integerInRange(vigorousSeconds, 0, maxEffort - moderateSeconds) ||
       (distance !== null && (!cardio || !inRange(distance, 0, 1000)))) throw new Error('Invalid session details');
@@ -66,7 +66,7 @@
 
   function decodeHistory(text) {
     const result = JSON.parse(text);
-    if (result?.format !== format || ![1, version].includes(result.version) || !Array.isArray(result.sessions)) {
+    if (result?.format !== format || ![1, 2, version].includes(result.version) || !Array.isArray(result.sessions)) {
       throw new Error('Not a supported Jalu activity backup');
     }
     return result.sessions.map(validateSession);
