@@ -371,14 +371,21 @@ dialog::backdrop { background: #08070bd4; backdrop-filter: blur(4px); }
 .choice-set { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; min-width: 0; }
 .choice-set legend { padding: 0 0 7px; font-size: .78rem; font-weight: 650; }
 .schedule-row {
-  min-height: 46px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(115px, auto); align-items: center; gap: 7px;
-  background: #141218; border: 1px solid #39333e; border-radius: 8px; padding-right: 6px;
+  min-height: 46px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(88px, auto); align-items: center; gap: 0 6px;
+  background: #141218; border: 1px solid #39333e; border-radius: 8px;
 }
 .schedule-row.is-training { border-color: #544462; background: #221b2c; }
 .schedule-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 8px; min-height: 44px; font-size: .8rem; }
 .schedule-choice input { width: 16px; min-width: 16px; min-height: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--violet); }
-.schedule-time input { min-height: 36px; text-align: center; padding: 5px 8px; }
+.schedule-fields { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 7px; padding: 0 8px 8px; }
+.schedule-fields .field { font-size: .7rem; gap: 3px; }
+.schedule-fields input { min-height: 38px; padding: 5px 7px; }
 .schedule-rest { font-size: .75rem; color: var(--muted); text-align: center; }
+.sheet-form > .schedule-count, .sheet-form > .schedule-next { margin-top: 0; }
+@media (min-width: 375px) {
+  .schedule-row.is-training { grid-template-columns: minmax(90px, 1fr) minmax(0, 1.8fr); }
+  .schedule-fields { grid-column: 2; padding-block: 3px; }
+}
 .callout {
   border: 1px solid #41364a; background: #261e2d; padding: 9px 10px; border-radius: 8px;
   color: #ddd0e5; font-size: .78rem; line-height: 1.5;
@@ -408,6 +415,12 @@ dialog::backdrop { background: #08070bd4; backdrop-filter: blur(4px); }
 .facts dd { text-align: right; }
 .activity-actions { margin-bottom: 14px; }
 .activity-saved { margin-bottom: 8px; color: var(--green); font-size: .8rem; font-weight: 650; }
+.delete-zone { border-top: 1px solid #35323d; padding-top: 12px; }
+.delete-confirm { display: grid; gap: 8px; padding: 11px; border: 1px solid #69404f; border-radius: 8px; background: #291923; }
+.delete-confirm h3 { font-size: .87rem; }
+.delete-confirm p { color: #e7bac9; line-height: 1.45; font-size: .78rem; }
+.button.danger-solid { color: #24131c; border-color: transparent; background: #ffc1cf; }
+.button.danger-solid:hover { background: #ffd7e0; }
 .activity-notes { padding: 10px; border: 1px solid #35323d; border-radius: 8px; background: #131218; }
 .activity-notes h3 { font-size: .8rem; }
 .activity-notes p { font-size: .82rem; line-height: 1.5; margin-top: 5px; }

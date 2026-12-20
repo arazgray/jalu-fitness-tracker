@@ -59,13 +59,57 @@
   }
 
   const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const defaultDailyCardio = 30;
+  const maxDailyCardio = 1440;
   const validTrainingTime = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const validCardioMinutes = value => Number.isInteger(value) && value >= 0 && value <= maxDailyCardio;
   const weekdayIndex = date => (date.getDay() + 6) % 7;
 
   function normalizeSchedule(value) {
     if (!Array.isArray(value) || value.length !== 7) return null;
-    const days = value.map(time => validTrainingTime(time) ? time : null);
+    const days = value.map(day => {
+      const time = typeof day === 'string' ? day : day?.time;
+      if (!validTrainingTime(time)) return null;
+      const cardio = validCardioMinutes(day?.cardio) ? day.cardio : defaultDailyCardio;
+      return { time, cardio };
+    });
     return days.some(Boolean) ? days : null;
+  }
+
+  const defaultGoals = Object.fromEntries(Object.entries(categories).map(([key, value]) => [key, value.goal]));
+
+  function scheduleGoals(schedule) {
+    if (!schedule) return { strength: defaultGoals.strength, cardio: defaultGoals.cardio };
+    return {
+      strength: schedule.filter(Boolean).length,
+      cardio: schedule.reduce((sum, day) => sum + (day?.cardio || 0), 0),
+    };
+  }
+
+  function normalizeTargetHistory(value) {
+    if (!Array.isArray(value)) return [];
+    const weeks = new Map();
+    for (const entry of value) {
+      if (!entry || typeof entry.week !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.week)) continue;
+      const date = new Date(`${entry.week}T12:00:00`);
+      if (!Number.isFinite(date.getTime()) || weekKey(date) !== entry.week) continue;
+      if (!Number.isInteger(entry.strength) || entry.strength < 1 || entry.strength > weekDays.length ||
+        !Number.isInteger(entry.cardio) || entry.cardio < 0 || entry.cardio > weekDays.length * maxDailyCardio) continue;
+      weeks.set(entry.week, { week: entry.week, strength: entry.strength, cardio: entry.cardio });
+    }
+    return [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week));
+  }
+
+  function recordWeekTargets(history, week, schedule) {
+    return normalizeTargetHistory([...history, { week, ...scheduleGoals(schedule) }]);
+  }
+
+  function goalsForWeek(week, history) {
+    for (let index = history.length - 1; index >= 0; index--) {
+      const entry = history[index];
+      if (entry.week <= week) return { strength: entry.strength, cardio: entry.cardio, focus: defaultGoals.focus };
+    }
+    return defaultGoals;
   }
 
   function weeklySchedule(schedule, now = Date.now()) {
@@ -76,7 +120,7 @@
     for (let offset = 0; offset <= weekDays.length; offset++) {
       const index = (today + offset) % weekDays.length;
       if (!schedule[index]) continue;
-      const [hour, minute] = schedule[index].split(':').map(Number);
+      const [hour, minute] = schedule[index].time.split(':').map(Number);
       const session = new Date(date);
       session.setDate(date.getDate() + offset);
       session.setHours(hour, minute, 0, 0);
@@ -98,7 +142,7 @@
     if (session.category === 'focus' && session.seconds >= 300) week.focus.add(session.day);
   }
 
-  function progress(sessions, now = Date.now()) {
+  function progress(sessions, now = Date.now(), targetHistory = []) {
     const empty = () => ({ strength: new Set(), cardio: 0, focus: new Set() });
     const weeks = new Map();
     for (const session of sessions) {
@@ -106,19 +150,29 @@
       tally(weeks.get(session.week), session);
     }
     const amount = (week, key) => key === 'cardio' ? week.cardio / 60 : week[key].size;
-    const current = weeks.get(weekKey(now)) || empty();
-    return Object.fromEntries(Object.entries(categories).map(([key, category]) => {
-      const completed = [...weeks.values()].filter(week => amount(week, key) >= category.goal).length;
+    const currentWeek = weekKey(now);
+    const current = weeks.get(currentWeek) || empty();
+    const goals = goalsForWeek(currentWeek, targetHistory);
+    const completedBy = { strength: 0, cardio: 0, focus: 0 };
+    for (const [week, counts] of weeks) {
+      const targets = goalsForWeek(week, targetHistory);
+      for (const key of Object.keys(completedBy)) {
+        if (targets[key] > 0 && amount(counts, key) >= targets[key]) completedBy[key]++;
+      }
+    }
+    return Object.fromEntries(Object.keys(categories).map(key => {
+      const completed = completedBy[key];
       const level = levelThresholds.filter(threshold => completed >= threshold).length;
       const next = levelThresholds[level] ?? null;
       const previous = levelThresholds[level - 1];
       const value = amount(current, key);
-      const weekRatio = Math.min(1, value / category.goal);
+      const goal = goals[key];
+      const weekRatio = goal > 0 ? Math.min(1, value / goal) : 0;
       // A slice of the current week counts toward the ring but never awards a level.
       const fraction = next === null ? 1 : Math.min(1,
         (completed - previous + (weekRatio === 1 ? 0 : weekRatio)) / (next - previous),
       );
-      return [key, { completed, level, next, value, weekRatio, fraction }];
+      return [key, { completed, level, next, value, goal, weekRatio, fraction }];
     }));
   }
 
@@ -157,5 +211,6 @@
   window.JaluTraining = {
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
     recovery, recoveryTime, clock, longDate, strengthSetName, weekDays, validTrainingTime, normalizeSchedule, weeklySchedule,
+    defaultDailyCardio, maxDailyCardio, validCardioMinutes, scheduleGoals, normalizeTargetHistory, recordWeekTargets,
   };
 })();

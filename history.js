@@ -3,13 +3,15 @@
 
   const { categories, plans } = window.JaluTraining;
   const format = 'jalu-fitness.activities';
-  const version = 3;
+  const version = 4;
   const maxBackupBytes = 8 * 1024 * 1024;
   const maxNoteLength = 1500;
   const validDate = (time) => Number.isSafeInteger(time) && Number.isFinite(new Date(time).getTime());
   const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
   const integerInRange = (value, min, max) => Number.isInteger(value) && inRange(value, min, max);
   const orderedSessions = sessions => [...sessions].sort((a, b) => b.ended - a.ended);
+  const isActivityId = id => typeof id === 'string' && /^[a-z0-9-]{1,80}$/i.test(id);
+  const normalizeDeletedIds = value => Array.isArray(value) ? [...new Set(value.filter(isActivityId))] : [];
 
   function mondayOfDay(day) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
@@ -34,7 +36,7 @@
     if (!session || typeof session !== 'object') throw new Error('Invalid session');
     const { id, category, plan, started, ended, day, week, seconds, sets, moderateSeconds, vigorousSeconds, distance, manual, notes, updatedAt } = session;
     const monday = mondayOfDay(day);
-    if (typeof id !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(id) ||
+    if (!isActivityId(id) ||
       typeof category !== 'string' || !Object.hasOwn(categories, category) ||
       !validDate(started) || !validDate(ended) || started > ended || !monday || week !== monday ||
       !integerInRange(seconds, 0, Number.MAX_SAFE_INTEGER) || !Array.isArray(sets) ||
@@ -60,25 +62,32 @@
     };
   }
 
-  function encodeHistory(sessions) {
-    return JSON.stringify({ format, version, exportedAt: new Date().toISOString(), sessions });
+  function encodeHistory(sessions, deletedIds = []) {
+    return JSON.stringify({ format, version, exportedAt: new Date().toISOString(), sessions, deletedIds });
   }
 
   function decodeHistory(text) {
     const result = JSON.parse(text);
-    if (result?.format !== format || ![1, 2, version].includes(result.version) || !Array.isArray(result.sessions)) {
+    if (result?.format !== format || ![1, 2, 3, version].includes(result.version) || !Array.isArray(result.sessions)) {
       throw new Error('Not a supported Jalu activity backup');
     }
-    return result.sessions.map(validateSession);
+    if (result.deletedIds !== undefined && (!Array.isArray(result.deletedIds) || !result.deletedIds.every(isActivityId))) {
+      throw new Error('Invalid deletion markers');
+    }
+    return { sessions: result.sessions.map(validateSession), deletedIds: normalizeDeletedIds(result.deletedIds) };
   }
 
-  function mergeHistory(existing, incoming) {
+  function mergeHistory(existing, localDeletedIds, incoming) {
+    // A deletion is final for this ID, so an old export can't bring that workout back.
+    const deleted = new Set([...localDeletedIds, ...incoming.deletedIds]);
     const unique = new Map();
-    for (const session of incoming) {
+    for (const session of incoming.sessions) {
+      if (deleted.has(session.id)) continue;
       const saved = unique.get(session.id);
       if (!saved || (session.updatedAt || 0) > (saved.updatedAt || 0)) unique.set(session.id, session);
     }
-    const merged = new Map(existing.map(session => [session.id, session]));
+    const keep = existing.filter(session => !deleted.has(session.id));
+    const merged = new Map(keep.map(session => [session.id, session]));
     let added = 0;
     let updated = 0;
     for (const [id, session] of unique) {
@@ -90,9 +99,11 @@
     }
     return {
       sessions: orderedSessions(merged.values()),
-      added, updated, skipped: incoming.length - added - updated,
+      deletedIds: [...deleted],
+      added, updated, skipped: incoming.sessions.length - added - updated,
+      removed: existing.length - keep.length,
     };
   }
 
-  window.JaluHistory = { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions };
+  window.JaluHistory = { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions, normalizeDeletedIds };
 })();

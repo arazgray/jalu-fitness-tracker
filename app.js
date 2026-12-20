@@ -4,8 +4,9 @@
   const {
     categories, plans, levelNames, dayKey, weekKey, progress, elapsed, timer, duration,
     recovery, recoveryTime, clock, longDate, strengthSetName, weekDays, validTrainingTime, normalizeSchedule, weeklySchedule,
+    defaultDailyCardio, maxDailyCardio, validCardioMinutes, scheduleGoals, normalizeTargetHistory, recordWeekTargets,
   } = window.JaluTraining;
-  const { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions } = window.JaluHistory;
+  const { encodeHistory, decodeHistory, mergeHistory, maxBackupBytes, maxNoteLength, orderedSessions, normalizeDeletedIds } = window.JaluHistory;
   const { makeShareImage } = window.JaluShareCards;
   const $ = (selector, root = document) => root.querySelector(selector);
   const main = $('#main');
@@ -66,6 +67,7 @@
     upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     edit: '<path d="m13.5 6.5 4 4M4 20l1-5 11-11a2.8 2.8 0 0 1 4 4L9 19z"/>',
+    trash: '<path d="M4 7h16m-14 0 1 13h10l1-13m-9 0V4h6v3m-5 4v5m4-5v5"/>',
     refresh: '<path d="M5 11a7 7 0 1 1 1 6m-1-6V5m0 6h6"/>',
   };
 
@@ -79,19 +81,30 @@
   function loadState() {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey));
-      return {
+      const schedule = normalizeSchedule(saved?.schedule);
+      const deletedIds = normalizeDeletedIds(saved?.deletedIds);
+      const deleted = new Set(deletedIds);
+      const targetHistory = normalizeTargetHistory(saved?.targetHistory);
+      const migrate = schedule && !targetHistory.length;
+      const next = {
         profile: typeof saved?.profile?.name === 'string' ? saved.profile : { ...defaultProfile },
-        sessions: Array.isArray(saved?.sessions) ? orderedSessions(saved.sessions) : [],
+        sessions: Array.isArray(saved?.sessions) ? orderedSessions(saved.sessions.filter(session => !deleted.has(session.id))) : [],
         active: saved?.active || null,
-        schedule: normalizeSchedule(saved?.schedule),
+        schedule, deletedIds,
+        targetHistory: migrate ? recordWeekTargets([], weekKey(Date.now()), schedule) : targetHistory,
       };
+      if (migrate) {
+        try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { storageOK = false; }
+      }
+      return next;
     } catch {
       storageOK = false;
-      return { profile: { ...defaultProfile }, sessions: [], active: null, schedule: null };
+      return { profile: { ...defaultProfile }, sessions: [], active: null, schedule: null, targetHistory: [], deletedIds: [] };
     }
   }
 
   let state = loadState();
+  const fitnessProgress = (now = Date.now()) => progress(state.sessions, now, state.targetHistory);
 
   function commit(changes, { requireStorage = false } = {}) {
     const next = { ...state, ...changes };
@@ -293,12 +306,19 @@
     for (const session of state.sessions) {
       if (session.week < first) first = session.week;
     }
+    const firstPlan = state.targetHistory[0]?.week;
+    if (firstPlan && firstPlan < first) first = firstPlan;
     const start = selectedWeek ? (selectedWeek < first ? first : selectedWeek > current ? current : selectedWeek) : current;
     return { first, current, start };
   }
 
   function statsForWeek(start) {
-    return progress(state.sessions, new Date(`${start}T12:00:00`).getTime());
+    return fitnessProgress(new Date(`${start}T12:00:00`).getTime());
+  }
+
+  function targetValue(stat, category) {
+    const value = Math.floor(stat.value);
+    return stat.goal > 0 ? `${value} / ${stat.goal} ${category.unit}` : `${value} ${category.unit} · No target`;
   }
 
   function weeklyPanel(direction = 0) {
@@ -317,8 +337,8 @@
       <ul class="weekly-meters" ${direction ? `data-slide-from="${direction < 0 ? 'left' : 'right'}"` : ''}>
         ${Object.entries(categories).map(([key, cat]) => `<li class="${key}">
           <div class="metric-caption"><span class="metric-name">${icon(cat.icon)}${cat.short}</span>
-            <span class="metric-value">${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}</span></div>
-          ${meter(stats[key].weekRatio, `${cat.short} weekly target`)}
+            <span class="metric-value">${targetValue(stats[key], cat)}</span></div>
+          ${stats[key].goal > 0 ? meter(stats[key].weekRatio, `${cat.short} weekly target`) : ''}
         </li>`).join('')}
       </ul>
     </div>
@@ -347,45 +367,56 @@
     return clock.format(new Date(2000, 0, 1, hour, minute));
   }
 
+  function scheduleSummary(days, cardio) {
+    return `${plural(days, 'training day')} · ${plural(7 - days, 'rest day')} · ${cardio} cardio min`;
+  }
+
   function schedulePanel(plan) {
+    const targets = scheduleGoals(state.schedule);
     return `<section class="panel schedule-panel" aria-labelledby="schedule-title">
       <div class="panel-heading">
         <div><p class="eyebrow">Weekly schedule</p><h2 id="schedule-title">Workout mode</h2></div>
         <button class="button" type="button" data-action="edit-schedule">${icon('calendar')}${plan ? 'Edit plan' : 'Set plan'}</button>
       </div>
-      ${plan ? `<p class="schedule-count">${plural(plan.count, 'training day')} · ${plural(7 - plan.count, 'rest day')}</p>
+      ${plan ? `<p class="schedule-count">${scheduleSummary(targets.strength, targets.cardio)}</p>
         <ul class="schedule-days" aria-label="Training and rest days">
-          ${state.schedule.map((time, index) => `<li class="${time ? 'is-training' : 'is-rest'} ${index === plan.today ? 'is-today' : ''}" ${index === plan.today ? 'aria-current="date"' : ''}>
+          ${state.schedule.map((day, index) => `<li class="${day ? 'is-training' : 'is-rest'} ${index === plan.today ? 'is-today' : ''}" ${index === plan.today ? 'aria-current="date"' : ''}>
             <span aria-hidden="true">${weekDays[index].slice(0, 2)}</span>
-            <span class="visually-hidden">${weekDays[index]}: ${time ? `training at ${esc(formatTrainingTime(time))}` : 'rest day'}</span>
-            <span>${time ? 'Train' : 'Rest'}</span>
+            <span class="visually-hidden">${weekDays[index]}: ${day ? `training at ${esc(formatTrainingTime(day.time))}, ${day.cardio} cardio minutes` : 'rest day'}</span>
+            <span>${day ? 'Train' : 'Rest'}</span>
           </li>`).join('')}
         </ul>
-        <p class="schedule-status">${plan.training ? `Today’s training time: ${esc(formatTrainingTime(state.schedule[plan.today]))}` : 'Planned rest day today'}</p>
+        <p class="schedule-status">${plan.training ? `Today’s training time: ${esc(formatTrainingTime(state.schedule[plan.today].time))}` : 'Planned rest day today'}</p>
         <p class="schedule-next" data-schedule-next>${esc(trainingDayText(plan))}</p>` :
-        '<p class="schedule-next">Choose your training days and times. The other days become rest days.</p>'}
+        '<p class="schedule-next">Choose training days, times, and cardio minutes. The other days become rest days.</p>'}
     </section>`;
   }
 
   function showSchedule() {
-    const days = state.schedule || ['18:00', '18:00', null, '18:00', null, '18:00', null];
-    const daysSelected = days.filter(Boolean).length;
+    const days = state.schedule || normalizeSchedule(['18:00', '18:00', null, '18:00', null, '18:00', null]);
+    const targets = scheduleGoals(days);
     openSheet({
       title: 'Workout schedule', label: 'Workout mode',
-      body: `<p class="sheet-intro">Choose the days you want to train and set a time for each. Unchecked days are rest days. You can still work out whenever you like.</p>
+      body: `<p class="sheet-intro">Training days set your Strength goal. Cardio minutes add up; enter 0 for none. Changes start this week.</p>
         <form class="sheet-form" data-form="schedule">
           <fieldset class="choice-set">
             <legend>Weekly training days</legend>
-            ${days.map((time, index) => `<div class="schedule-row ${time ? 'is-training' : ''}">
-              <label class="schedule-choice"><input type="checkbox" name="training-day" value="${index}" ${time ? 'checked' : ''}><span>${weekDays[index]}</span></label>
-              <label class="field schedule-time" ${time ? '' : 'hidden'}>
-                <span class="visually-hidden">${weekDays[index]} workout time</span>
-                <input type="time" name="time-${index}" value="${time || '18:00'}" required ${time ? '' : 'disabled'}>
-              </label>
-              <span class="schedule-rest" ${time ? 'hidden' : ''}>Rest day</span>
+            ${days.map((day, index) => `<div class="schedule-row ${day ? 'is-training' : ''}">
+              <label class="schedule-choice"><input type="checkbox" name="training-day" value="${index}" ${day ? 'checked' : ''}><span>${weekDays[index]}</span></label>
+              <span class="schedule-rest" ${day ? 'hidden' : ''}>Rest day</span>
+              <div class="schedule-fields" ${day ? '' : 'hidden'}>
+                <label class="field schedule-time"><span>Time</span>
+                  <input type="time" name="time-${index}" aria-label="${weekDays[index]} workout time" value="${day?.time || '18:00'}" required ${day ? '' : 'disabled'}>
+                </label>
+                <label class="field"><span>Cardio min</span>
+                  <input type="number" name="cardio-${index}" aria-label="${weekDays[index]} cardio minutes" value="${day?.cardio ?? defaultDailyCardio}"
+                    min="0" max="${maxDailyCardio}" step="1" inputmode="numeric" data-schedule-cardio required ${day ? '' : 'disabled'}>
+                </label>
+              </div>
             </div>`).join('')}
           </fieldset>
-          <p class="schedule-count" data-schedule-count aria-live="polite">${plural(daysSelected, 'training day')} · ${plural(7 - daysSelected, 'rest day')}</p>
+          <p class="schedule-count" data-schedule-count aria-live="polite">${scheduleSummary(targets.strength, targets.cardio)}</p>
+          <p class="schedule-next">Unchecked days are rest days. Cardio goals use moderate-equivalent minutes.</p>
           <p class="form-error" role="alert" hidden></p>
           <div class="button-row">
             ${state.schedule ? '<button class="button" type="button" data-action="clear-schedule">Remove plan</button>' : ''}
@@ -397,27 +428,42 @@
 
   function changeScheduleDay(input) {
     const row = input.closest('.schedule-row');
-    const time = $('.schedule-time', row);
+    const fields = $('.schedule-fields', row);
     row.classList.toggle('is-training', input.checked);
-    time.hidden = !input.checked;
-    $('input', time).disabled = !input.checked;
+    fields.hidden = !input.checked;
+    for (const field of fields.querySelectorAll('input')) field.disabled = !input.checked;
     $('.schedule-rest', row).hidden = input.checked;
-    const days = input.form.querySelectorAll('[name="training-day"]:checked').length;
-    $('[data-schedule-count]', input.form).textContent = `${plural(days, 'training day')} · ${plural(7 - days, 'rest day')}`;
+    updateScheduleSummary(input.form);
+  }
+
+  function updateScheduleSummary(form) {
+    const days = form.querySelectorAll('[name="training-day"]:checked').length;
+    const cardio = [...form.querySelectorAll('[data-schedule-cardio]:enabled')]
+      .map(field => Number(field.value)).filter(validCardioMinutes).reduce((sum, minutes) => sum + minutes, 0);
+    $('[data-schedule-count]', form).textContent = scheduleSummary(days, cardio);
   }
 
   function saveSchedule(form, clear = false) {
     const data = new FormData(form);
     const selected = new Set(data.getAll('training-day'));
-    const days = weekDays.map((_, index) => selected.has(String(index)) ? data.get(`time-${index}`) : null);
-    if (!clear && (!selected.size || days.filter(validTrainingTime).length !== selected.size)) {
-      formError(form, 'Choose at least one training day and set a time for each selected day.');
+    const days = weekDays.map((_, index) => {
+      if (!selected.has(String(index))) return null;
+      const time = data.get(`time-${index}`);
+      const raw = data.get(`cardio-${index}`);
+      const cardio = raw === null || raw === '' ? NaN : Number(raw);
+      return validTrainingTime(time) && validCardioMinutes(cardio) ? { time, cardio } : null;
+    });
+    if (!clear && (!selected.size || days.filter(Boolean).length !== selected.size)) {
+      formError(form, 'Choose at least one training day and enter a time and cardio minutes for each selected day.');
       return;
     }
-    if (!commit({ schedule: clear ? null : normalizeSchedule(days) }, { requireStorage: true })) {
+    const schedule = clear ? null : normalizeSchedule(days);
+    const targetHistory = recordWeekTargets(state.targetHistory, weekKey(Date.now()), schedule);
+    if (!commit({ schedule, targetHistory }, { requireStorage: true })) {
       formError(form, 'Couldn’t update the schedule. Check that device storage is available.');
       return;
     }
+    selectedWeek = null;
     refreshHome();
     sheetReturn = $('[data-action="edit-schedule"]', main);
     sheet.close();
@@ -456,7 +502,7 @@
   }
 
   function renderHome() {
-    const stats = progress(state.sessions);
+    const stats = fitnessProgress();
     const cooldown = recovery(state.sessions);
     const plan = weeklySchedule(state.schedule);
     const today = dayKey(Date.now());
@@ -742,7 +788,7 @@
       moderateSeconds: effort === 'moderate' ? seconds : 0, vigorousSeconds: effort === 'vigorous' ? seconds : 0, distance: null,
       notes: readNotes(form),
     };
-    const oldLevel = progress(state.sessions, now)[category].level;
+    const oldLevel = fitnessProgress(now)[category].level;
     if (!commit({ sessions: orderedSessions([session, ...state.sessions]) }, { requireStorage: true })) {
       formError(form, 'Couldn’t save this workout. Check that device storage is available and try again.');
       return;
@@ -751,7 +797,7 @@
     main.innerHTML = renderActivities();
     sheetReturn = $('[data-action="add-workout"]', main);
     sheet.close();
-    const level = progress(state.sessions, now)[category].level;
+    const level = fitnessProgress(now)[category].level;
     toast(level > oldLevel ? `Workout added. ${categories[category].short} level ${level}/4 unlocked.` : 'Workout added to Activities.');
   }
 
@@ -1006,9 +1052,9 @@
       day: dayKey(ended), week: weekKey(ended), seconds, sets: active.sets, moderateSeconds, vigorousSeconds,
       distance, notes,
     };
-    const previousLevel = progress(state.sessions)[key].level;
+    const previousLevel = fitnessProgress()[key].level;
     commit({ active: null, sessions: orderedSessions([session, ...state.sessions]) });
-    const stat = progress(state.sessions)[key];
+    const stat = fitnessProgress()[key];
     refreshHome();
     if (page === 'activities') main.innerHTML = renderActivities();
     openSheet({
@@ -1121,8 +1167,53 @@
           <button class="button" type="button" data-action="details" data-id="${esc(session.id)}">Cancel</button>
           <button class="button primary" type="submit">${icon('check')} Save changes</button>
         </div>
+        <div class="delete-zone">
+          <button class="button danger" type="button" aria-controls="delete-activity-confirm" data-action="request-delete">${icon('trash')} Delete activity</button>
+          <div class="delete-confirm" id="delete-activity-confirm" data-delete-confirm hidden>
+            <h3>Delete this activity?</h3>
+            <p>This removes the workout and its notes from your history and stats. It can’t be undone.</p>
+            <p class="form-error" data-delete-error role="alert" hidden></p>
+            <div class="button-row">
+              <button class="button" type="button" data-action="cancel-delete">Keep activity</button>
+              <button class="button danger-solid" type="button" data-action="confirm-delete">Delete permanently</button>
+            </div>
+          </div>
+        </div>
       </form>`,
     });
+  }
+
+  function showDeleteConfirmation(form, visible) {
+    const confirmation = $('[data-delete-confirm]', form);
+    const trigger = $('[data-action="request-delete"]', form);
+    confirmation.hidden = !visible;
+    trigger.hidden = visible;
+    $('[data-delete-error]', confirmation).hidden = true;
+    (visible ? $('[data-action="cancel-delete"]', confirmation) : trigger).focus();
+  }
+
+  function deleteActivity(form) {
+    const confirmation = $('[data-delete-confirm]', form);
+    if (!confirmation || confirmation.hidden) return;
+    const activity = state.sessions.find(session => session.id === form.dataset.id);
+    if (!activity) return;
+    const sessions = state.sessions.filter(session => session.id !== activity.id);
+    const deletedIds = [...new Set([...state.deletedIds, activity.id])];
+    if (!commit({ sessions, deletedIds }, { requireStorage: true })) {
+      const error = $('[data-delete-error]', confirmation);
+      error.textContent = 'Couldn’t delete this activity. Check that device storage is available.';
+      error.hidden = false;
+      return;
+    }
+    if (page === 'activities') {
+      main.innerHTML = renderActivities();
+      sheetReturn = $('[data-action="add-workout"]', main);
+    } else {
+      refreshHome();
+      sheetReturn = $(`.training-launch[data-key="${activity.category}"]`, main);
+    }
+    sheet.close();
+    toast('Activity deleted. Stats updated.');
   }
 
   function saveEditedActivity(form) {
@@ -1248,15 +1339,16 @@
     const stats = statsForWeek(start);
     const period = dateRange(start);
     const title = 'My Jalu week';
-    const hit = Object.values(stats).filter(value => value.weekRatio >= 1).length;
-    const summary = `${hit} of ${Object.keys(categories).length} weekly targets met`;
+    const enabled = Object.values(stats).filter(value => value.goal > 0);
+    const hit = enabled.filter(value => value.weekRatio >= 1).length;
+    const summary = `${hit} of ${enabled.length} weekly targets met`;
     const rows = Object.entries(categories).map(([key, cat]) => ({
-      key, label: cat.short, value: `${Math.floor(stats[key].value)} / ${cat.goal} ${cat.unit}`, ratio: stats[key].weekRatio,
+      key, label: cat.short, value: targetValue(stats[key], cat), ratio: stats[key].goal > 0 ? stats[key].weekRatio : undefined,
       detail: key === 'cardio' ? 'Moderate-equivalent minutes' : key === 'strength' ? 'Strength training days' : 'Meditation days',
     }));
     const text = [
       `${title} · ${period}`,
-      hit ? `I met ${hit} of my ${rows.length} weekly targets:` : 'Here’s how I did against my weekly targets:',
+      hit ? `I met ${hit} of my ${enabled.length} weekly targets:` : 'Here’s how I did against my weekly targets:',
       ...rows.map(row => `${row.label}: ${row.value.replace(' / ', ' of ')}${row.key === 'cardio' ? ' (moderate-equivalent)' : ''}`),
     ].join('\n');
     return finishShareModel({ title, period, summary, rows, filename: `jalu-week-${start}.png` }, text);
@@ -1354,7 +1446,7 @@
   }
 
   function exportHistory() {
-    downloadFile(encodeHistory(state.sessions), `jalu-activities-${dayKey(Date.now())}.json`, 'application/json');
+    downloadFile(encodeHistory(state.sessions, state.deletedIds), `jalu-activities-${dayKey(Date.now())}.json`, 'application/json');
   }
 
   async function importHistory(input) {
@@ -1371,19 +1463,26 @@
         toast('This is not a valid Jalu activity export. Nothing was imported.');
         return;
       }
-      if (!incoming.length) { toast('This file has no activities to import.'); return; }
-      const { sessions, added, updated, skipped } = mergeHistory(state.sessions, incoming);
-      if (!added && !updated) { toast('All activities in this file are already in your log.'); return; }
-      if (!commit({ sessions }, { requireStorage: true })) {
+      if (!incoming.sessions.length && !incoming.deletedIds.length) { toast('This file has no activities to import.'); return; }
+      const { sessions, deletedIds, added, updated, skipped, removed } = mergeHistory(state.sessions, state.deletedIds, incoming);
+      const newDeletions = deletedIds.length !== state.deletedIds.length;
+      if (!added && !updated && !newDeletions && !removed) { toast('No new or updated activities to import.'); return; }
+      const count = n => n === 1 ? '1 activity' : `${n} activities`;
+      if (removed && !window.confirm(`This file marks ${count(removed)} in your log as deleted. Importing it will remove ${removed === 1 ? 'that workout' : 'those workouts'} from this device. Continue?`)) {
+        toast('Import canceled. Your history was not changed.');
+        return;
+      }
+      if (!commit({ sessions, deletedIds }, { requireStorage: true })) {
         toast('Not enough device storage, or storage is unavailable. Nothing was imported.');
         return;
       }
       restoreFocus = true;
-      const count = n => n === 1 ? '1 activity' : `${n} activities`;
       toast([
         added ? `Imported ${count(added)}.` : '',
         updated ? `Updated ${count(updated)}.` : '',
-        skipped ? `Skipped ${skipped} ${skipped === 1 ? 'duplicate or older copy' : 'duplicates or older copies'}.` : '',
+        removed ? `Removed ${count(removed)} marked as deleted.` : '',
+        newDeletions && !removed && !added && !updated ? 'Saved deletion history.' : '',
+        skipped ? `Skipped ${skipped} ${skipped === 1 ? 'older, duplicate, or deleted activity' : 'older, duplicate, or deleted activities'}.` : '',
       ].filter(Boolean).join(' '));
     } finally {
       importing = false;
@@ -1404,11 +1503,11 @@
       title: 'How levels work', label: 'Training guide',
       body: `<p class="sheet-intro">Levels track consistency, not fitness or health. Each category starts at Level 1. A week runs Monday through Sunday, and weeks don’t have to be consecutive.</p>
         <ul class="level-list">
-          <li><strong>Strength:</strong> Log a workout on two different days. A manual entry, a timed session with logged time, or a session with a recorded set counts. For the full benefit, work all major muscle groups across at least two days.</li>
-          <li><strong>Cardio:</strong> Log 150 moderate-equivalent minutes. One vigorous minute counts as two moderate minutes. Easy time stays in the log but doesn’t count toward this target.</li>
+          <li><strong>Strength:</strong> Your plan sets how many different days to log a workout. Without a plan, the target is two days. Workouts on any day can count, including manual entries and timed workouts with logged time or sets.</li>
+          <li><strong>Cardio:</strong> The minutes on your planned days add up to your weekly goal. Without a plan, the target is 150 minutes. One vigorous minute counts as two moderate minutes. Easy time stays in the log.</li>
           <li><strong>Focus:</strong> Practice for five minutes or more on three different days. This is a habit-building target, not a clinical recommendation.</li>
         </ul>
-        <p class="sheet-intro">Reach the target in <strong>2, 4, or 8 weeks</strong> to earn Level 2, 3, or 4. Missed weeks don’t undo progress. Your workout schedule is separate from those targets.</p>
+        <p class="sheet-intro">Reach a category’s target in <strong>2, 4, or 8 weeks</strong> to earn Level 2, 3, or 4. Plan changes apply from the current week onward. Weeks without a cardio target don’t earn cardio level progress.</p>
         <p class="eyebrow" style="margin-bottom:8px">Training references</p>
         <ul class="reference-list">
           <li><a href="https://www.cdc.gov/physical-activity-basics/guidelines/adults.html" target="_blank" rel="noopener noreferrer">CDC · Adult activity guidelines</a></li>
@@ -1537,6 +1636,9 @@
         break;
       case 'details': showDetails(state.sessions.find(session => session.id === id)); break;
       case 'edit-activity': showEditActivity(state.sessions.find(session => session.id === id)); break;
+      case 'request-delete': showDeleteConfirmation(target.form, true); break;
+      case 'cancel-delete': showDeleteConfirmation(target.form, false); break;
+      case 'confirm-delete': deleteActivity(target.form); break;
       case 'step-week': stepWeek(Number(target.dataset.step), true); break;
       case 'share-day': void showShareCard(sessionStatsShare(target.dataset.day)); break;
       case 'share-total': void showShareCard(sessionStatsShare()); break;
@@ -1613,6 +1715,7 @@
   });
   document.addEventListener('input', event => {
     if (event.target.name === 'name') event.target.setCustomValidity('');
+    if (event.target.matches('[data-schedule-cardio]')) updateScheduleSummary(event.target.form);
     if (['schedule', 'save-session', 'past-workout', 'edit-activity'].includes(event.target.form?.dataset.form)) {
       const error = $('.form-error', event.target.form);
       if (error) error.hidden = true;
